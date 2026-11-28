@@ -15,6 +15,8 @@ from PIL import Image, ImageDraw
 W = '/home/claude/work'
 MYOS = '/home/claude/myos'
 OUT = W + '/regress'
+HERE = MYOS + '/tests'
+HTTPS_LOG = W + '/https.log'                  # written by tests/httpsserver.py (port 443)
 IMG = OUT + '/test.img'
 SOCK = W + '/mon.sock'
 
@@ -284,6 +286,7 @@ def boot1():
     dark_tests(vm)
     desktops_tests(vm)
     arabic_tests(vm)
+    https_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -529,6 +532,40 @@ def desktops_tests(vm):
     vm.key('alt-f4'); time.sleep(0.5)
     focus_terminal(vm)
     check('desktops', 'back to one desktop with the Terminal', front_rect(vm) == term, front_rect(vm))
+
+def https_tests(vm):
+    """v3.1: https - TLS 1.3 to tests/httpsserver.py, certificates from tests/make_certs.py"""
+    open(HTTPS_LOG, 'w').close()
+    focus_terminal(vm)
+    t0 = time.time()
+    vm.cmd('web https://myos.test/pics.html', 4)
+    for _ in range(60):                                      # the page, then 6 pictures, each over its own TLS connection
+        if open(HTTPS_LOG).read().count('GET myos.test /pics/') >= 6: break
+        time.sleep(1)
+    time.sleep(3)
+    took = time.time() - t0
+    log = open(HTTPS_LOG).read()
+    x, y, w = front_rect(vm)
+    im = np.asarray(vm.shot('124_https', 'v3.1 https: TLS 1.3 with a checked certificate - green padlock, pictures fetched over https too')).astype(int)
+    lock = im[y + 30 + 19:y + 30 + 28, x + 97:x + 111]
+    check('https', 'a page over https (TLS 1.3, RSA certificate + P-384 intermediate): the server got the request', 'GET myos.test /pics.html' in log, log.count('GET'))
+    check('https', 'pictures on an https page come over https too (6 secure connections)', log.count('GET myos.test /pics/') >= 6, '%d in %.0f s' % (log.count('GET myos.test /pics/'), took))
+    check('https', 'the green padlock shows in the address bar', ((lock[:, :, 1] > 100) & (lock[:, :, 0] < 60)).sum() > 40, lock.shape)
+    check('https', 'no failed handshakes', 'TLS-FAIL' not in log, log[-200:])
+    vm.key('alt-f4'); time.sleep(0.5)
+    focus_terminal(vm)
+    vm.cmd('web https://ec.myos.test/page2.html', 6)
+    log = open(HTTPS_LOG).read()
+    check('https', 'an ECDSA P-256 certificate works too', 'GET ec.myos.test /page2.html' in log, '')
+    vm.key('alt-f4'); time.sleep(0.5)
+    for name, why, shot in (('expired', 'an expired certificate', '125_https_expired'), ('other', 'a certificate for another name', '126_https_wrongname'),
+                            ('untrusted', 'a certificate from an unknown authority', '127_https_untrusted')):
+        focus_terminal(vm)
+        vm.cmd('web https://%s.myos.test/' % name, 6)
+        log = open(HTTPS_LOG).read()
+        vm.shot(shot, 'v3.1 https refused: %s - MyOS says why and sends nothing' % why)
+        check('https', 'refused: %s (no request was sent)' % why, ('GET %s.myos.test' % name) not in log and ('TLS-FAIL %s.myos.test' % name) in log, log.splitlines()[-1:])
+        vm.key('alt-f4'); time.sleep(0.5)
 
 def arabic_tests(vm):
     """v3.0: Arabic letters, right-to-left text, the keyboard language, Arabic file names"""
@@ -852,6 +889,12 @@ def host_suites():
     run('gcc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -w -o fz fuzz.c ../myos/image.c ../myos/jpeg.c')
     r = run('./fz cases/*.png jcases/*.jpg gcases/*.gif 2>&1 | tail -1')
     check('decoders', 'fuzz: damaged PNG/JPEG/GIF files never crash (ASan+UBSan)', 'no crash' in r.stdout, r.stdout.strip())
+    # v3.1 https: the crypto against OpenSSL, and the TLS 1.3 client against OpenSSL's server
+    for name, script in (('crypto', 'crypto_test.py'), ('tls', 'tls_test.py')):
+        r = subprocess.run([sys.executable, '-W', 'ignore', HERE + '/' + script], capture_output=True, text=True)
+        lines = r.stdout.strip().splitlines()
+        for l in lines[:-1]:
+            if l.startswith('PASS ') or l.startswith('FAIL '): check(name, l[5:], l.startswith('PASS'), '')
 
 def contact_sheets():
     names = [n for n in shots if os.path.exists(f'{OUT}/{n[0]}.png')]
@@ -865,10 +908,18 @@ def contact_sheets():
             sheet.paste(im, (x + 5, y + 24)); d.text((x + 6, y + 6), f'{n}: {cap}', fill='black')
         sheet.save(f'{OUT}/sheet{k // per + 1}.png')
 
+def add_test_root():
+    """https tests: trust the test authority (only on the test copy of the disk)"""
+    if not os.path.exists(W + '/certs/root.pem'):
+        subprocess.check_call([sys.executable, HERE + '/make_certs.py', W + '/certs'])
+    open(OUT + '/roots.pem', 'w').write(open(MYOS + '/certs/roots.pem').read() + open(W + '/certs/root.pem').read())
+    subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/roots.pem', '::/System/roots.pem'])
+
 if __name__ == '__main__':
     if os.path.exists(OUT): shutil.rmtree(OUT)
     os.makedirs(OUT)
     shutil.copy(MYOS + '/disk.img', IMG)
+    add_test_root()
     only = sys.argv[1:] or ['host', 'boot1', 'boot2', 'iso']
     if 'host' in only: host_suites()
     if 'boot1' in only: boot1(); boot1_disk()

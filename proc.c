@@ -496,8 +496,13 @@ uint32_t proc_syscall(struct regs *r) {
     case SYS_TIME: {
         if (!vmm_user_ok(t->pd, a, 6 * 4)) { ret = -1; break; }
         int *o = (int *)a;
-        rtc_time(&o[0], &o[1], &o[2]); rtc_date(&o[3], &o[4], &o[5]);
+        if (b == 1) rtc_utc(o);                                   /* gettime_utc() */
+        else { rtc_time(&o[0], &o[1], &o[2]); rtc_date(&o[3], &o[4], &o[5]); }
         break; }
+    case SYS_RANDOM:
+        if (b > 4096 || !vmm_user_ok(t->pd, a, b)) { ret = -1; break; }
+        random_bytes((uint8_t *)a, (int)b); ret = (int)b;
+        break;
     case SYS_YIELD:
         return schedule();
     case SYS_CANVAS:

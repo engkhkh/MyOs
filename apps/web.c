@@ -2,17 +2,20 @@
  *
  * Type an address (Ctrl+L or click the address bar), press Enter. The browser
  *   1. looks the host name up with DNS,
- *   2. opens a TCP connection to port 80,
- *   3. sends an HTTP "GET" request and reads the reply,
+ *   2. opens a TCP connection to port 80 (http) or 443 (https),
+ *   3. for https: sets up TLS 1.3 (tls.c) - a key only the two ends know, and the
+ *      site's certificate checked up to an authority in C:\System\roots.pem,
+ *   4. sends an HTTP "GET" request and reads the reply,
  *   4. turns the HTML into readable text: headings, paragraphs, lists, and
  *      blue links you can click,
  *   5. then downloads the page's pictures (PNG, JPEG, GIF, BMP) one by one and
  *      puts them into the page - small ones inside the text, big ones as blocks.
  * Back button / Backspace goes back. Arrows, PgUp/PgDn, Space, Home/End scroll.
- * Plain http:// only: https:// needs encryption, which MyOS doesn't have yet.
+ * https needs the server to speak TLS 1.3 (most sites do); TLS 1.2-only sites are refused.
  */
 #include "myos.h"
 #include "../image.h"
+#include "tls.h"
 
 static int W = 820, H = 580;           /* the window: the user can resize / maximise it */
 #define BAR 40                         /* toolbar */
@@ -71,15 +74,24 @@ static void set_status(const char *s) {
     text(8, H - STAT + 2, status, 0x4B5563);
 }
 
+static int page_secure;                /* the page on screen came over a checked TLS connection */
+static char sec_info[200];             /* e.g. "TLS 1.3, AES-128-GCM, X25519 - certificate for x from y" */
 static void draw_toolbar(void) {
     fill(0, 0, W, BAR, 0xE5E7EB);
     fill(8, 7, 36, 26, nhist > 1 ? 0xFFFFFF : 0xF3F4F6); text(18, 12, "<", nhist > 1 ? 0x111827 : 0x9CA3AF);
     fill(48, 7, 36, 26, 0xFFFFFF); text(56, 12, "(R)", 0x111827);
     fill(92, 7, W - 100, 26, addr_focus ? 0x2563EB : 0xD1D5DB);
     fill(93, 8, W - 102, 24, 0xFFFFFF);
-    int n = slen(addr), maxc = (W - 120) / 8, st = n > maxc ? n - maxc : 0;
-    text(100, 12, addr + st, 0x111827);
-    if (addr_focus) fill(100 + (n - st) * 8, 11, 2, 18, 0x111827);
+    int tx = 100;
+    if (page_secure && !addr_focus) {                          /* a padlock: the connection is encrypted and checked */
+        uint32_t g = 0x15803D;
+        fill(100, 13, 8, 1, g); fill(99, 14, 1, 5, g); fill(108, 14, 1, 5, g);   /* the shackle */
+        fill(97, 19, 14, 9, g); fill(103, 22, 2, 3, 0xFFFFFF);                    /* the body and keyhole */
+        tx = 116;
+    }
+    int n = slen(addr), maxc = (W - 20 - tx) / 8, st = n > maxc ? n - maxc : 0;
+    text(tx, 12, addr + st, 0x111827);
+    if (addr_focus) fill(tx + (n - st) * 8, 11, 2, 18, 0x111827);
 }
 
 static void draw_page(void) {
@@ -480,13 +492,34 @@ static char *body; static int body_len;
 static char ctype[64], location[512];
 static int http_code;
 
+/* ---------- https: TLS over MyOS's TCP ---------- */
+static struct tls tls;                 /* one secure connection at a time */
+static struct x509_store roots;
+static char *roots_pem; static int roots_n = -1;
+static char tls_err[220];              /* why a secure connection failed (shown as a page) */
+static uint32_t io_t0;
+static int io_send(void *c, const void *d, int n) { return tcpsend(*(int *)c, d, n); }
+static int io_recv(void *c, void *b, int n) { int k = tcprecv(*(int *)c, b, n); return k < 0 ? -1 : k; }
+static int io_wait(void *c) { (void)c; if (ticks() - io_t0 > 15000 || cancelled()) return -1; sleep(10); return 0; }
+static void io_random(void *c, uint8_t *o, int n) { (void)c; getrandom(o, n); }
+static int load_roots(void) {          /* the authorities MyOS trusts (Mozilla's list), read once */
+    if (roots_n >= 0) return roots_n;
+    int max = 512 * 1024;
+    roots_pem = malloc(max);
+    int n = roots_pem ? readfile("/System/roots.pem", roots_pem, max) : -1;
+    roots_n = n > 0 ? x509_load_pem(&roots, roots_pem, n) : 0;
+    return roots_n;
+}
+
 /* Download url into body. Returns 1 on success (any HTTP status), 0 on failure (status explains). */
 static int http_get(const char *u, int maxdown, int quiet) {
     char host[256], path[512];
-    const char *p = u + 7;                                     /* after "http://" */
+    int secure = starts_ci(u, "https://");
+    const char *p = u + (secure ? 8 : 7);                      /* after "http://" or "https://" */
     int k = 0; while (*p && *p != '/' && *p != ':' && k < 255) host[k++] = *p++;
     host[k] = 0;
-    int port = 80;
+    int port = secure ? 443 : 80;
+    tls_err[0] = 0;
     if (*p == ':') { port = 0; p++; while (*p >= '0' && *p <= '9') port = port * 10 + *p++ - '0'; }
     scpy(path, *p ? p : "/", sizeof path);
     for (char *f = path; *f; f++) if (*f == '#') { *f = 0; break; }
@@ -502,12 +535,31 @@ static int http_get(const char *u, int maxdown, int quiet) {
     t0 = ticks();
     while ((r = tcpstatus(c)) == 0) { if (ticks() - t0 > 10000 || cancelled()) { r = -1; break; } sleep(20); }
     if (r < 0) { tcpclose(c); set_status("The server did not accept the connection."); return 0; }
+    if (secure) {
+        if (!quiet) set_status("Setting up a secure connection (TLS 1.3)...");
+        if (load_roots() <= 0) {
+            tcpclose(c);
+            scpy(tls_err, "MyOS's list of trusted certificate authorities (C:\\System\\roots.pem) is missing, so no site can be checked.", sizeof tls_err);
+            set_status("No trusted authorities: can't check https sites."); return 0;
+        }
+        int t[6]; gettime_utc(t);
+        struct tls_io io = { &c, io_send, io_recv, io_wait, io_random };
+        io_t0 = ticks();
+        if (tls_connect(&tls, &io, host, &roots, t[5] * 10000 + t[4] * 100 + t[3], t[0] * 10000 + t[1] * 100 + t[2]) != 0) {
+            tcpclose(c);
+            scpy(tls_err, tls.err, sizeof tls_err);
+            set_status("Not secure: the connection was stopped."); return 0;
+        }
+        scpy(sec_info, tls.info, sizeof sec_info);
+        scat(sec_info, " - certificate for ", sizeof sec_info); scat(sec_info, tls.issued_to, sizeof sec_info);
+        if (tls.issued_by[0]) { scat(sec_info, " from ", sizeof sec_info); scat(sec_info, tls.issued_by, sizeof sec_info); }
+    }
 
     char req[1024];
     scpy(req, "GET ", sizeof req); scat(req, path, sizeof req); scat(req, " HTTP/1.1\r\nHost: ", sizeof req);
     scat(req, host, sizeof req);
     scat(req, "\r\nUser-Agent: MyOS-Web/1.0\r\nAccept: text/html, text/plain, image/png, image/jpeg, image/gif, */*;q=0.5\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", sizeof req);
-    tcpsend(c, req, slen(req));
+    if (secure) tls_send(&tls, req, slen(req)); else tcpsend(c, req, slen(req));
 
     int cap = 65536; body_len = 0;
     if (body) free(body);
@@ -522,7 +574,7 @@ static int http_get(const char *u, int maxdown, int quiet) {
             if (!nb) break;
             memcpy(nb, body, body_len); free(body); body = nb; cap *= 2;
         }
-        int n = tcprecv(c, body + body_len, cap - body_len);
+        int n = secure ? tls_recv(&tls, body + body_len, cap - body_len) : tcprecv(c, body + body_len, cap - body_len);
         if (n < 0) break;                                      /* server finished */
         if (n == 0) {
             if (ticks() - t0 > 15000 || cancelled()) break;
@@ -534,6 +586,7 @@ static int http_get(const char *u, int maxdown, int quiet) {
             char kb[16]; scpy(m, "Downloading... ", 160); scat(m, utoa(body_len / 1024, kb), 160); scat(m, " KB", 160); set_status(m);
         }
     }
+    if (secure) tls_close(&tls);
     tcpclose(c);
     body[body_len] = 0;
 
@@ -573,14 +626,17 @@ static int http_get(const char *u, int maxdown, int quiet) {
 static const char *home_page =
     "<title>Start page</title><h1>Welcome to the MyOS Web browser</h1>"
     "<p>MyOS can now talk to the internet: it gets an address with DHCP, looks names up with DNS, "
-    "connects with TCP and downloads pages with HTTP - all written from scratch.</p>"
+    "connects with TCP and downloads pages with HTTP - and since MyOS 3.1 it opens <b>https://</b> sites "
+    "too, with TLS 1.3 encryption and certificate checks. All written from scratch.</p>"
     "<p>Type an address in the bar above and press Enter. Try one of these:</p><ul>"
     "<li><a href=\"http://info.cern.ch/\">info.cern.ch</a> - the very first website (1991)</li>"
-    "<li><a href=\"http://example.com/\">example.com</a> - a small test page</li>"
+    "<li><a href=\"https://example.com/\">example.com</a> - a small test page (https)</li>"
+    "<li><a href=\"https://en.wikipedia.org/wiki/Operating_system\">Wikipedia: Operating system</a> (https)</li>"
     "<li><a href=\"http://neverssl.com/\">neverssl.com</a> - a site that never uses encryption</li>"
     "<li><a href=\"http://textfiles.com/\">textfiles.com</a> - old computer text files</li></ul>"
-    "<h2>Good to know</h2><ul><li>Only <b>http://</b> sites work. Most sites use https://, which needs "
-    "encryption that MyOS does not have yet.</li><li>Pictures (PNG, JPEG, GIF) load after the text; colours and scripts are not shown.</li>"
+    "<h2>Good to know</h2><ul><li><b>https://</b> sites work when they speak TLS 1.3 (most do). A green padlock "
+    "means the connection is encrypted and the site's certificate was checked; if a check fails, MyOS says why "
+    "and opens nothing. Typing an address without http:// tries http:// first.</li><li>Pictures (PNG, JPEG, GIF) load after the text; colours and scripts are not shown.</li>"
     "<li>Keys: Ctrl+L address bar, Backspace back, arrows / PgUp / PgDn / Space scroll, Esc stops loading.</li></ul>";
 
 /* ---------- downloading pictures ---------- */
@@ -614,7 +670,7 @@ static int make_picture(int i, const uint8_t *data, int len) {
 static int fetch_picture(int i) {
     char u[512]; scpy(u, imgs[i].src, sizeof u);
     for (int hops = 0; hops < 5; hops++) {
-        if (starts_ci(u, "https://") || !http_get(u, MAXIMGDOWN, 1)) return 0;
+        if (!http_get(u, MAXIMGDOWN, 1)) return 0;
         if (http_code >= 300 && http_code < 400 && location[0]) { char n[512]; resolve_url(u, location, n, sizeof n); scpy(u, n, sizeof u); continue; }
         return http_code == 200 && make_picture(i, (const uint8_t *)body, body_len);
     }
@@ -646,6 +702,7 @@ static void load_pictures(void) {
     scpy(m, "Done: ", 160); scat(m, utoa(nlinks, nb), 160); scat(m, " links, ", 160);
     scat(m, utoa(shown, nb), 160); scat(m, shown == 1 ? " picture" : " pictures", 160);
     if (shown < todo) { scat(m, " (", 160); scat(m, utoa(todo - shown, nb), 160); scat(m, " could not be shown)", 160); }
+    if (page_secure) scat(m, ". Secure (TLS 1.3)", 160);
     set_status(m);
 }
 
@@ -655,9 +712,9 @@ static void set_html(char *h, int plain, int owned) {
 }
 
 static void show_message(const char *t, const char *msg) {
-    static char h[700];                                        /* kept, so a resized window can lay it out again */
-    scpy(h, "<title>", 700); scat(h, t, 700); scat(h, "</title><h1>", 700); scat(h, t, 700);
-    scat(h, "</h1><p>", 700); scat(h, msg, 700); scat(h, "</p><p><a href=\"about:home\">Back to the start page</a></p>", 700);
+    static char h[1200];                                        /* kept, so a resized window can lay it out again */
+    scpy(h, "<title>", 1200); scat(h, t, 1200); scat(h, "</title><h1>", 1200); scat(h, t, 1200);
+    scat(h, "</h1><p>", 1200); scat(h, msg, 1200); scat(h, "</p><p><a href=\"about:home\">Back to the start page</a></p>", 1200);
     set_html(h, 0, 0);
     layout_html(h, 0);
 }
@@ -666,6 +723,7 @@ static void go(const char *u, int add_history) {
     char full[512];
     while (*u == ' ') u++;
     clear_images();
+    page_secure = 0;
     top_line = 0;
     if (!*u || starts_ci(u, "about:home")) {
         scpy(url, "about:home", sizeof url);
@@ -678,22 +736,13 @@ static void go(const char *u, int add_history) {
         scpy(url, full, sizeof url);
         scpy(addr, url, sizeof addr); addr_focus = 0;
         draw_toolbar();
-        if (starts_ci(full, "https://")) {
-            show_message("Secure site", "This address uses https://, which needs encryption (TLS). MyOS can only open plain http:// pages for now. "
-                         "Many sites also answer on http:// - try changing the address.");
-            set_status("https is not supported yet.");
-        } else {
+        {
             int ok = 0;
             for (int hops = 0; hops < 6; hops++) {
                 if (!http_get(url, MAXDOWN, 0)) break;
                 if (http_code >= 300 && http_code < 400 && location[0]) {      /* redirect */
                     char next[512]; resolve_url(url, location, next, sizeof next);
                     scpy(url, next, sizeof url); scpy(addr, url, sizeof addr); draw_toolbar();
-                    if (starts_ci(url, "https://")) {
-                        show_message("Secure site", "This site sent us to its https:// address, which needs encryption (TLS). MyOS can only open plain http:// pages for now.");
-                        set_status("Redirected to https - not supported yet.");
-                        ok = 2; break;
-                    }
                     continue;
                 }
                 ok = 1; break;
@@ -724,7 +773,16 @@ static void go(const char *u, int add_history) {
                 if (http_code != 200) { scat(m, "HTTP ", 160); scat(m, utoa(http_code, nb), 160); scat(m, ", ", 160); }
                 scat(m, utoa(body_len / 1024 + (body_len % 1024 != 0), nb), 160); scat(m, " KB, ", 160);
                 scat(m, utoa(nlinks, nb), 160); scat(m, " links", 160);
+                page_secure = starts_ci(url, "https://");
+                if (page_secure) { scat(m, ". Secure: ", 160); scat(m, sec_info, 160); }
                 set_status(m);
+            } else if (!ok && tls_err[0]) {                     /* https, but not safe: say why, open nothing */
+                char msg[600];
+                scpy(msg, tls_err, 600);
+                scat(msg, "</p><p>MyOS stopped before sending anything to this site, so nothing was shown or sent. "
+                          "If you trust this network, try again later - or check that MyOS's date and time are right.", 600);
+                show_message("This connection is not secure", msg);
+                set_status("Not secure: stopped.");
             } else if (!ok) {
                 char st[128]; scpy(st, status, 128);
                 show_message("Can't reach this page", st);

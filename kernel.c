@@ -36,6 +36,11 @@ void rtc_date(int *d, int *mo, int *y) {
     }
 }
 int rtc_tz(void) { return tz_offset; }
+void rtc_utc(int o[6]) {                                      /* the CMOS clock keeps UTC */
+    while (cmos(0x0A) & 0x80) {}
+    o[0] = bcd(cmos(0x04)); o[1] = bcd(cmos(0x02)); o[2] = bcd(cmos(0x00));
+    o[3] = bcd(cmos(0x07)); o[4] = bcd(cmos(0x08)); o[5] = 2000 + bcd(cmos(0x09));
+}
 void rtc_set_tz(int h) { if (h >= -12 && h <= 14) tz_offset = h; }
 
 /* ---------- keyboard: scancode -> key ---------- */

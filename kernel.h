@@ -101,6 +101,10 @@ void reboot(void) __attribute__((noreturn));
 void rtc_time(int *h, int *m, int *s);
 void rtc_date(int *d, int *mo, int *y);
 int rtc_tz(void);
+void rtc_utc(int o[6]);                    /* hour, minute, second, day, month, year in UTC */
+void entropy_add(uint32_t v);              /* random.c */
+void random_bytes(uint8_t *out, int n);
+int random_has_rdrand(void);
 void rtc_set_tz(int hours);
 
 /* shell.c - command shell on a character grid */

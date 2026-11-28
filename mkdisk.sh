@@ -30,6 +30,8 @@ mmd -i "$IMG" ::/Music
 mcopy -i "$IMG" "$T/media/Music/"*.wav ::/Music/
 mcopy -i "$IMG" "$T/media/Pictures/"*.bmp "$T/media/Pictures/"*.png media/*.jpg media/*.gif ::/Pictures/
 mmd -i "$IMG" ::/Apps
+mmd -i "$IMG" ::/System
+mcopy -i "$IMG" certs/roots.pem ::/System/                  # the authorities https trusts (Mozilla's list)
 for f in apps/*.elf; do mcopy -i "$IMG" "$f" ::/Apps/; done
 rm -rf "$T"
 echo "disk.img ready"

@@ -1,6 +1,6 @@
 # MyOS compared with Windows 11, macOS and Ubuntu Linux
 
-Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic added). "Yes" means the feature exists and works in
+Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https added). "Yes" means the feature exists and works in
 MyOS today; "Partly" means a simpler version exists; "No" means it is missing.
 The big three are mature systems built by large teams over decades; MyOS is a
 from-scratch learning OS, so the point of this table is to show what is
@@ -29,7 +29,7 @@ there, what is simpler, and what to build next.
 | Fonts | Scalable (TrueType), many | Scalable | Scalable | One bitmap font (8x16), 2x/6x scaled |
 | Graphics | GPU drivers, DirectX | Metal | Mesa / Vulkan | Framebuffer only (no GPU acceleration) |
 | Sound | Mixer, many devices | Core Audio | PipeWire | PC speaker + Sound Blaster 16, one volume |
-| Networking | Wi-Fi, Ethernet, IPv6, TLS | Same | Same | Ethernet (e1000), IPv4, DHCP, DNS, TCP; **no Wi-Fi, no HTTPS** |
+| Networking | Wi-Fi, Ethernet, IPv6, TLS | Same | Same | Ethernet (e1000), IPv4, DHCP, DNS, TCP, **https with TLS 1.3 (3.1)**; no Wi-Fi, no TLS 1.2 |
 | Web browser | Edge (full web) | Safari | Firefox | Simple HTML + pictures, http only |
 | Hardware | USB, NVMe, Bluetooth, ACPI power | Same | Same | PS/2 keyboard + mouse, IDE disk; **no USB, no NVMe, no Bluetooth** |
 | Updates / app store | Windows Update, Store | App Store | apt, Snap | **No** (programs are copied to C:\Apps) |
@@ -72,6 +72,6 @@ built into MyOS 2.7:
 
 - A scalable (vector) font, other scripts (Hebrew, Chinese...) and full Unicode bidi rules
 - Accessibility: magnifier, high contrast, keyboard-only navigation everywhere
-- HTTPS (TLS) so the browser can open real sites
+- TLS 1.2 (for older servers) and certificate revocation checks
 - User accounts with file permissions (needs a file system with permissions)
 - 64-bit, several CPU cores, USB, NVMe, ACPI power management, Wi-Fi

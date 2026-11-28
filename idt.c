@@ -111,6 +111,7 @@ uint32_t isr_handler(struct regs *r) {
         panic_screen(name, r);                  /* the kernel itself crashed */
     }
     if (r->int_no == 128) return proc_syscall(r);
+    entropy_add(r->int_no);                     /* the exact cycle of every interrupt: randomness */
     int preempt = 0;
     if (r->int_no == 32) {
         ticks++;
@@ -127,6 +128,7 @@ uint32_t isr_handler(struct regs *r) {
             uint8_t st = inb(0x64);
             if (!(st & 1)) break;
             uint8_t v = inb(0x60);
+            entropy_add(v << 8);
             if (st & 0x20) mouse_byte(v);
             else {
                 uint8_t next = (khead + 1) % sizeof(kbuf);

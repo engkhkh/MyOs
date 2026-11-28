@@ -101,6 +101,8 @@ static inline int deletefile(const char *p)  { return sys(SYS_DELETE, (uint32_t)
 static inline int makedir(const char *p)     { return sys(SYS_MKDIR, (uint32_t)p, 0, 0, 0, 0); }
 static inline void notify(const char *title, const char *text) { sys(SYS_NOTIFY, (uint32_t)title, (uint32_t)text, 0, 0, 0); }
 static inline int theme(void) { return sys(SYS_THEME, 0, 0, 0, 0, 0); }
+static inline int getrandom(void *buf, int len) { return sys(SYS_RANDOM, (uint32_t)buf, (uint32_t)len, 0, 0, 0); }
+static inline void gettime_utc(int t[6]) { sys(SYS_TIME, (uint32_t)t, 1, 0, 0, 0); }   /* hour, min, sec, day, month, year */
 
 /* Memory: provided by malloc.c, which is linked into every program. */
 void *malloc(uint32_t size);
