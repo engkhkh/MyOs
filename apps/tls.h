@@ -34,7 +34,7 @@ int x509_load_pem(struct x509_store *s, char *pem, int len);
 int x509_verify_chain(const struct x509 *chain, int n, const struct x509_store *roots, const char *host,
                       int date, int time, char *err, int errmax);
 
-/* ---------------- TLS 1.3 client ---------------- */
+/* ---------------- TLS client: 1.3, and 1.2 for older servers ---------------- */
 struct tls_io {
     void *ctx;
     int  (*send)(void *ctx, const void *data, int len);        /* bytes taken (all, in practice) */
@@ -46,8 +46,11 @@ struct tls_io {
 #define TLS_HS_MAX  40000
 struct tls {
     struct tls_io io;
-    int suite;                                    /* 0x1301 AES-128-GCM or 0x1303 ChaCha20-Poly1305 */
+    int version;                                  /* 0x0304 = TLS 1.3, 0x0303 = TLS 1.2 */
+    int suite;                                    /* 1.3: 0x1301 / 0x1303; 1.2: 0xC02B / 0xC02F / 0xCCA9 / 0xCCA8 */
+    int aes;                                      /* 1 = AES-128-GCM, 0 = ChaCha20-Poly1305 */
     int key_len, ready, closed;
+    int c_enc, s_enc;                             /* TLS 1.2: our / the server's records are encrypted now */
     uint8_t c_secret[32], s_secret[32];
     uint8_t ckey[32], civ[12], skey[32], siv[12];
     uint32_t cseq, sseq;

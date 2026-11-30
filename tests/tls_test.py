@@ -50,10 +50,25 @@ out = run('untrusted')
 check('refused: issued by an unknown authority', out.startswith('ERR') and 'not issued by an authority MyOS trusts' in out, out)
 out = run('rsa', roots='/etc/ssl/certs/ca-certificates.crt')
 check('refused: the test root is not in the real root list', out.startswith('ERR') and 'not issued by' in out, out)
-out = run('ec256', ['-no_tls1_3'])
-check('refused clearly: a server with only TLS 1.2', out.startswith('ERR') and ('older TLS' in out or 'TLS 1.3' in out), out)
-out = run('ec256', ['-groups', 'P-256'])
-check('refused clearly: a server without X25519', out.startswith('ERR') and 'X25519' in out or 'key exchange' in out, out)
+# v3.2: TLS 1.2 for older servers, and P-256 when a server has no X25519
+for case, extra, label in (('rsa', ['-no_tls1_3', '-cipher', 'ECDHE-RSA-AES128-GCM-SHA256'], 'TLS 1.2: RSA key, ECDHE + AES-128-GCM'),
+                           ('rsa', ['-no_tls1_3', '-cipher', 'ECDHE-RSA-CHACHA20-POLY1305'], 'TLS 1.2: RSA key, ChaCha20-Poly1305'),
+                           ('ec256', ['-no_tls1_3', '-cipher', 'ECDHE-ECDSA-AES128-GCM-SHA256'], 'TLS 1.2: ECDSA P-256 key, AES-128-GCM'),
+                           ('ec384', ['-no_tls1_3', '-cipher', 'ECDHE-ECDSA-CHACHA20-POLY1305'], 'TLS 1.2: ECDSA P-384 key, ChaCha20'),
+                           ('ec256', ['-no_tls1_3', '-groups', 'P-256'], 'TLS 1.2 with a P-256 key exchange'),
+                           ('rsa', ['-no_tls1_3', '-sigalgs', 'RSA+SHA256'], 'TLS 1.2: RSA PKCS#1 signature on the key exchange'),
+                           ('ec256', ['-groups', 'P-256'], 'TLS 1.3: server without X25519 -> retry with P-256 (HelloRetryRequest)')):
+    out = run(case, extra)
+    want = 'TLSv1.3' if 'TLS 1.3' in label else 'TLSv1.2'
+    check('connects: ' + label, out.startswith('OK TLS') and 'HTTP/1.0 200' in out and ('Protocol  : ' + want) in out, out)
+out = run('ec256', ['-no_tls1_3', '-no_tls1_2'])
+check('refused clearly: a server with only TLS 1.1 or older', out.startswith('ERR') and ('1.1 or older' in out or 'versions' in out), out)
+out = run('ec256', ['-no_tls1_3', '-cipher', 'AES128-SHA'])
+check('refused: a TLS 1.2 server without ECDHE (no forward secrecy)', out.startswith('ERR'), out)
+out = run('ec256', ['-groups', 'X448'])
+check('refused clearly: a server with neither X25519 nor P-256 (only X448)', out.startswith('ERR') and 'key exchange' in out, out)
+out = run('expired', ['-no_tls1_3'])
+check('TLS 1.2: an expired certificate is refused too', out.startswith('ERR') and 'expired' in out, out)
 
 # a man in the middle: the leaf of one case served with the key of another
 port[0] += 1

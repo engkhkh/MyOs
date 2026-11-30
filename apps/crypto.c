@@ -771,3 +771,93 @@ int ecdsa_verify(int curve, const u8 *pub, int plen, const u8 *hash, int hlen, c
     if (bn_cmp(x, FN.m, ew) >= 0) bn_sub(x, x, FN.m, ew);
     return bn_cmp(x, rv, ew) == 0;
 }
+
+/* =========================== ECDH on P-256 (key exchange) =========================== */
+/* Used when a server doesn't offer X25519. The scalar walk is a Montgomery ladder with
+   masked swaps, so it does the same steps whatever the secret bits are. */
+static void pt_cswap(struct pt *a, struct pt *b, u32 bit) {
+    u32 m = 0 - bit;
+    for (int i = 0; i < EW; i++) {
+        u32 t = m & (a->x[i] ^ b->x[i]); a->x[i] ^= t; b->x[i] ^= t;
+        t = m & (a->y[i] ^ b->y[i]); a->y[i] ^= t; b->y[i] ^= t;
+        t = m & (a->z[i] ^ b->z[i]); a->z[i] ^= t; b->z[i] ^= t;
+    }
+}
+/* out = k * (px, py) on P-256, affine; 0 if the point is not on the curve or the result is infinity */
+static int p256_mul(u8 out[65], const u8 k[32], const u8 *pt65) {
+    if (pt65[0] != 4) return 0;
+    if (!mont_setup(&FP, P256_P, 32) || !mont_setup(&FN, P256_N, 32)) return 0;
+    ew = FP.n;
+    u32 tmp[EW], one[EW], bb[EW], lhs[EW], rhs[EW];
+    struct pt P, R0, R1;
+    for (int i = 0; i < EW; i++) one[i] = 0;
+    one[0] = 1;
+    bn_from_bytes(tmp, ew, pt65 + 1, 32); if (bn_cmp(tmp, FP.m, ew) >= 0) return 0; to_mont(P.x, tmp, &FP);
+    bn_from_bytes(tmp, ew, pt65 + 33, 32); if (bn_cmp(tmp, FP.m, ew) >= 0) return 0; to_mont(P.y, tmp, &FP);
+    to_mont(P.z, one, &FP);
+    bn_from_bytes(tmp, ew, P256_B, 32); to_mont(bb, tmp, &FP);
+    fmul(lhs, P.y, P.y);
+    fmul(rhs, P.x, P.x); fmul(rhs, rhs, P.x);
+    fsub(rhs, rhs, P.x); fsub(rhs, rhs, P.x); fsub(rhs, rhs, P.x); fadd(rhs, rhs, bb);
+    if (bn_cmp(lhs, rhs, ew) != 0) return 0;               /* not on the curve: refuse (invalid-curve attacks) */
+    for (int i = 0; i < EW; i++) R0.x[i] = R0.y[i] = R0.z[i] = 0;
+    R1 = P;
+    u32 kw[EW]; bn_from_bytes(kw, ew, k, 32);
+    for (int i = 255; i >= 0; i--) {
+        u32 b = bit_at(kw, i);
+        pt_cswap(&R0, &R1, b);
+        pt_add(&R1, &R0, &R1);
+        pt_double(&R0, &R0);
+        pt_cswap(&R0, &R1, b);
+    }
+    wipe(kw, sizeof kw);
+    if (bn_is_zero(R0.z, ew)) return 0;
+    u32 zi[EW], z2[EW], z3[EW], x[EW], y[EW];
+    u8 pm2[32]; mcpy(pm2, P256_P, 32); pm2[31] -= 2;
+    from_mont(tmp, R0.z, &FP);
+    mont_pow(zi, tmp, pm2, 32, &FP);
+    to_mont(zi, zi, &FP);
+    fmul(z2, zi, zi); fmul(z3, z2, zi);
+    fmul(x, R0.x, z2); fmul(y, R0.y, z3);
+    from_mont(x, x, &FP); from_mont(y, y, &FP);
+    out[0] = 4; bn_to_bytes(out + 1, 32, x, ew); bn_to_bytes(out + 33, 32, y, ew);
+    wipe(&R0, sizeof R0); wipe(&R1, sizeof R1);
+    return 1;
+}
+static const u8 P256_G65[65] = { 4,
+    0x6b,0x17,0xd1,0xf2,0xe1,0x2c,0x42,0x47,0xf8,0xbc,0xe6,0xe5,0x63,0xa4,0x40,0xf2,0x77,0x03,0x7d,0x81,0x2d,0xeb,0x33,0xa0,0xf4,0xa1,0x39,0x45,0xd8,0x98,0xc2,0x96,
+    0x4f,0xe3,0x42,0xe2,0xfe,0x1a,0x7f,0x9b,0x8e,0xe7,0xeb,0x4a,0x7c,0x0f,0x9e,0x16,0x2b,0xce,0x33,0x57,0x6b,0x31,0x5e,0xce,0xcb,0xb6,0x40,0x68,0x37,0xbf,0x51,0xf5 };
+int p256_scalar_ok(const u8 k[32]) {          /* 1 <= k < n */
+    int zero = 1, less = 0, decided = 0;
+    for (int i = 0; i < 32; i++) {
+        if (k[i]) zero = 0;
+        if (!decided && k[i] != P256_N[i]) { less = k[i] < P256_N[i]; decided = 1; }
+    }
+    return !zero && less;
+}
+int p256_public(u8 pub[65], const u8 priv[32]) { return p256_scalar_ok(priv) && p256_mul(pub, priv, P256_G65); }
+int p256_ecdh(u8 shared[32], const u8 priv[32], const u8 *peer, int plen) {
+    u8 r[65];
+    if (plen != 65 || !p256_scalar_ok(priv) || !p256_mul(r, priv, peer)) return 0;
+    mcpy(shared, r + 1, 32);
+    wipe(r, 65);
+    return 1;
+}
+
+/* =========================== TLS 1.2's PRF (P_SHA256) =========================== */
+void tls12_prf(const u8 *secret, int slen, const char *label, const u8 *seed, int seedlen, u8 *out, int olen) {
+    u8 ls[96], a[32], buf[32 + 96], h[32];
+    int ll = 0; while (label[ll]) ll++;
+    mcpy(ls, label, ll); mcpy(ls + ll, seed, seedlen);
+    int n = ll + seedlen;
+    hmac_sha256(secret, slen, ls, n, a);                    /* A(1) */
+    for (int done = 0; done < olen; ) {
+        mcpy(buf, a, 32); mcpy(buf + 32, ls, n);
+        hmac_sha256(secret, slen, buf, 32 + n, h);
+        int k = olen - done < 32 ? olen - done : 32;
+        mcpy(out + done, h, k); done += k;
+        hmac_sha256(secret, slen, a, 32, a);                 /* A(i+1) */
+    }
+    wipe(h, 32); wipe(a, 32); wipe(buf, sizeof buf);
+}
+

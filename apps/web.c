@@ -11,7 +11,7 @@
  *   5. then downloads the page's pictures (PNG, JPEG, GIF, BMP) one by one and
  *      puts them into the page - small ones inside the text, big ones as blocks.
  * Back button / Backspace goes back. Arrows, PgUp/PgDn, Space, Home/End scroll.
- * https needs the server to speak TLS 1.3 (most sites do); TLS 1.2-only sites are refused.
+ * https: TLS 1.3, or TLS 1.2 (with ECDHE and AES-GCM / ChaCha20) for older servers.
  */
 #include "myos.h"
 #include "../image.h"
@@ -626,15 +626,15 @@ static int http_get(const char *u, int maxdown, int quiet) {
 static const char *home_page =
     "<title>Start page</title><h1>Welcome to the MyOS Web browser</h1>"
     "<p>MyOS can now talk to the internet: it gets an address with DHCP, looks names up with DNS, "
-    "connects with TCP and downloads pages with HTTP - and since MyOS 3.1 it opens <b>https://</b> sites "
-    "too, with TLS 1.3 encryption and certificate checks. All written from scratch.</p>"
+    "connects with TCP and downloads pages with HTTP - and it opens <b>https://</b> sites too, with TLS 1.3 "
+    "(or TLS 1.2 for older servers) encryption and certificate checks. All written from scratch.</p>"
     "<p>Type an address in the bar above and press Enter. Try one of these:</p><ul>"
     "<li><a href=\"http://info.cern.ch/\">info.cern.ch</a> - the very first website (1991)</li>"
     "<li><a href=\"https://example.com/\">example.com</a> - a small test page (https)</li>"
     "<li><a href=\"https://en.wikipedia.org/wiki/Operating_system\">Wikipedia: Operating system</a> (https)</li>"
     "<li><a href=\"http://neverssl.com/\">neverssl.com</a> - a site that never uses encryption</li>"
     "<li><a href=\"http://textfiles.com/\">textfiles.com</a> - old computer text files</li></ul>"
-    "<h2>Good to know</h2><ul><li><b>https://</b> sites work when they speak TLS 1.3 (most do). A green padlock "
+    "<h2>Good to know</h2><ul><li><b>https://</b> sites work (TLS 1.3, or 1.2 for older servers). A green padlock "
     "means the connection is encrypted and the site's certificate was checked; if a check fails, MyOS says why "
     "and opens nothing. Typing an address without http:// tries http:// first.</li><li>Pictures (PNG, JPEG, GIF) load after the text; colours and scripts are not shown.</li>"
     "<li>Keys: Ctrl+L address bar, Backspace back, arrows / PgUp / PgDn / Space scroll, Esc stops loading.</li></ul>";

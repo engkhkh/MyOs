@@ -558,6 +558,12 @@ def https_tests(vm):
     log = open(HTTPS_LOG).read()
     check('https', 'an ECDSA P-256 certificate works too', 'GET ec.myos.test /page2.html' in log, '')
     vm.key('alt-f4'); time.sleep(0.5)
+    focus_terminal(vm)
+    vm.cmd('web https://old.myos.test:8443/page2.html', 6)
+    log = open(HTTPS_LOG).read()
+    vm.shot('128_https_tls12', 'v3.2 an older server that only speaks TLS 1.2: still encrypted and checked (status bar: TLS 1.2)')
+    check('https', 'v3.2: a server with only TLS 1.2 works (ECDHE, AES-GCM / ChaCha20)', 'GET old.myos.test /page2.html port=8443' in log, log.splitlines()[-1:])
+    vm.key('alt-f4'); time.sleep(0.5)
     for name, why, shot in (('expired', 'an expired certificate', '125_https_expired'), ('other', 'a certificate for another name', '126_https_wrongname'),
                             ('untrusted', 'a certificate from an unknown authority', '127_https_untrusted')):
         focus_terminal(vm)

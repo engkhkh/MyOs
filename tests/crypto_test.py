@@ -128,5 +128,37 @@ for curve, cobj, cb in ((256, ec.SECP256R1(), 32), (384, ec.SECP384R1(), 48)):
 check('ECDSA P-256 / P-384 signatures accepted', bad == 0, bad)
 check('ECDSA: changed hash, signature or key refused', bad_tamper == 0, bad_tamper)
 
+# P-256 key exchange (TLS with servers that don't have X25519)
+from cryptography.hazmat.primitives import serialization as S
+bad = bad_reject = 0
+for i in range(ROUNDS):
+    a = ec.generate_private_key(ec.SECP256R1()); b = ec.generate_private_key(ec.SECP256R1())
+    apriv = a.private_numbers().private_value.to_bytes(32, 'big')
+    bpub = b.public_key().public_bytes(S.Encoding.X962, S.PublicFormat.UncompressedPoint)
+    pub = B(65); bad += L.p256_public(pub, apriv) != 1 or pub.raw != a.public_key().public_bytes(S.Encoding.X962, S.PublicFormat.UncompressedPoint)
+    out = B(32); bad += L.p256_ecdh(out, apriv, bpub, 65) != 1 or out.raw != a.exchange(ec.ECDH(), b.public_key())
+    off = bytearray(bpub); off[40] ^= 1
+    bad_reject += L.p256_ecdh(out, apriv, bytes(off), 65) != 0
+bad_reject += L.p256_scalar_ok(b'\0' * 32) != 0
+bad_reject += L.p256_scalar_ok(bytes.fromhex('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551')) != 0   # = n
+check('P-256 key exchange (ECDH) matches', bad == 0, bad)
+check('P-256: a point off the curve and bad secrets are refused', bad_reject == 0, bad_reject)
+
+# TLS 1.2 PRF, against a direct reading of RFC 5246 section 5
+def prf(secret, label, seed, n):
+    out, a = b'', label + seed
+    a = hmac.new(secret, a, 'sha256').digest()
+    while len(out) < n:
+        out += hmac.new(secret, a + label + seed, 'sha256').digest()
+        a = hmac.new(secret, a, 'sha256').digest()
+    return out[:n]
+bad = 0
+for i in range(ROUNDS):
+    sec, seed, n = rnd(random.choice([32, 48])), rnd(64), random.choice([12, 48, 72, 104])
+    lab = random.choice([b'master secret', b'key expansion', b'client finished', b'extended master secret'])
+    out = B(n); L.tls12_prf(sec, len(sec), lab, seed, 64, out, n)
+    bad += out.raw != prf(sec, lab, seed, n)
+check('TLS 1.2 PRF (P_SHA256) matches RFC 5246', bad == 0, bad)
+
 print('%d of %d crypto checks passed' % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

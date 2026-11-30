@@ -48,6 +48,13 @@ int  aes128_gcm_open(const uint8_t key[16], const uint8_t nonce[12], const uint8
 void x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32]);
 void x25519_base(uint8_t out[32], const uint8_t scalar[32]);
 
+/* P-256 ECDH (for servers without X25519). pub = 04 || X || Y. 1 = ok */
+int  p256_scalar_ok(const uint8_t k[32]);
+int  p256_public(uint8_t pub[65], const uint8_t priv[32]);
+int  p256_ecdh(uint8_t shared[32], const uint8_t priv[32], const uint8_t *peer, int plen);
+/* TLS 1.2's PRF with SHA-256 (RFC 5246 5); seed up to 64 bytes, label up to 32 */
+void tls12_prf(const uint8_t *secret, int slen, const char *label, const uint8_t *seed, int seedlen, uint8_t *out, int olen);
+
 /* ---- signatures (verify only). hash_id as in hash_any. 1 = valid ---- */
 int rsa_pkcs1_verify(const uint8_t *n, int nlen, const uint8_t *e, int elen,
                      const uint8_t *sig, int slen, int hash_id, const uint8_t *hash);

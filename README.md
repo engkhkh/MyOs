@@ -1,6 +1,6 @@
 # MyOS — a Windows-style OS built from scratch
 
-Version 3.1 (stage 31: https - TLS 1.3 in the Web browser). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
+Version 3.2 (stage 32: https for older servers too - TLS 1.2 and P-256). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
 desktop (1024x768, mouse, draggable windows, taskbar, Start menu), a FAT32 drive C:,
 and real programs: they are loaded from disk, run in user mode (ring 3) in their own
 protected memory, and share the CPU through preemptive multitasking.
@@ -135,8 +135,12 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   A green padlock shows a checked connection; if any check fails MyOS shows why and sends
   nothing. Keys come from a new kernel randomness pool (`random.c`: the exact CPU cycle
   of every interrupt, plus RDRAND when the CPU has it), syscall 45 `getrandom()`.
-  Limits: TLS 1.2-only servers are refused (most sites speak 1.3); no certificate
-  revocation checks; no HTTP/2. `tests/crypto_test.py` compares the crypto with OpenSSL,
+  **3.2** adds **TLS 1.2** for servers that don't speak 1.3 yet (ECDHE key exchange
+  signed by the server, AES-128-GCM or ChaCha20-Poly1305, the "extended master secret"
+  fix, and a check that a 1.3 server can't be pushed down to 1.2), and **P-256** key
+  exchange for servers without X25519 (in TLS 1.3 via a HelloRetryRequest). Older
+  versions (TLS 1.1 and before), RSA key exchange and CBC ciphers are refused on purpose:
+  they are no longer safe. Limits: no certificate revocation checks; no HTTP/2. `tests/crypto_test.py` compares the crypto with OpenSSL,
   `tests/tls_test.py` runs the client against OpenSSL's server (good and bad certificates)
 - **Solitaire** (Start > Solitaire, or `solitaire`): classic Klondike. Drag cards with the
   mouse, click the deck to turn cards, double-click a card to send it up to the Aces.
@@ -325,5 +329,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 29. ✅ Virtual desktops (Task View, Win+Tab, Win+Ctrl+Left/Right/D/F4, Move to desktop)
 30. ✅ Arabic: keyboard layout, joined letters, right-to-left lines, UTF-8 text and Unicode file names (text.c)
 31. ✅ https: TLS 1.3 client with certificate checks (crypto.c, x509.c, tls.c, random.c)
-32. A Photos app; TLS 1.2 for older servers
-33. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+32. ✅ TLS 1.2 and P-256 key exchange for older servers
+33. A Photos app
+34. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

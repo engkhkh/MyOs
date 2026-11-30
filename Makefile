@@ -39,6 +39,7 @@ $(UI_APPS): apps/%.elf: apps/crt0.o apps/malloc.o apps/ui.o apps/cards.o apps/im
 
 # the Web browser also gets https: crypto, certificates, TLS 1.3
 apps/web.elf: apps/crypto.o apps/x509.o apps/tls.o
+apps/web.o: apps/tls.h apps/crypto.h
 apps/crypto.o apps/x509.o apps/tls.o: apps/%.o: apps/%.c apps/crypto.h apps/tls.h
 	gcc $(UCFLAGS) -c $< -o $@
 
