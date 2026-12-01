@@ -286,6 +286,7 @@ def boot1():
     dark_tests(vm)
     desktops_tests(vm)
     arabic_tests(vm)
+    photos_tests(vm)
     https_tests(vm)
 
     # ---- Start menu
@@ -532,6 +533,36 @@ def desktops_tests(vm):
     vm.key('alt-f4'); time.sleep(0.5)
     focus_terminal(vm)
     check('desktops', 'back to one desktop with the Terminal', front_rect(vm) == term, front_rect(vm))
+
+def photos_tests(vm):
+    """v3.3: Photos - thumbnails of C:\\Pictures, viewing, zoom, turn, favourites, search"""
+    focus_terminal(vm)
+    vm.cmd('photos', 7)                                   # thumbnails are made in the background
+    x, y, w = front_rect(vm)
+    cx, cy = x + 1, y + 30                                # the client area
+    im = np.asarray(vm.shot('130_photos', 'v3.3 Photos: every picture in C:\\Pictures as thumbnails, filters by folder and Favourites, search')).astype(int)
+    tiles = [im[cy + 104 + r * 150:cy + 104 + r * 150 + 100, cx + 30 + c * 176:cx + 30 + c * 176 + 140] for r in range(2) for c in range(4)]
+    made = sum(1 for t in tiles if t.std() > 12)
+    check('photos', 'the grid shows thumbnails of the pictures', made >= 7, made)
+    vm.click(cx + 100, cy + 160); time.sleep(3)           # open the first photo (Aurora.bmp)
+    im = np.asarray(vm.shot('131_photos_view', 'v3.3 Photos: one photo, fitted; < > or the arrow keys for the others')).astype(int)
+    view = im[cy + 60:cy + 400, cx + 60:cx + w - 120]
+    check('photos', 'a photo opens big', view.std() > 20, view.std())
+    vm.key('l'); time.sleep(0.6); vm.key('i'); time.sleep(1)
+    vm.key('right'); time.sleep(2.5)
+    vm.key('r'); time.sleep(1.5); vm.key('equal'); time.sleep(1)
+    vm.shot('132_photos_turned', 'v3.3 Photos: the next photo, turned and zoomed in, with Details')
+    vm.key('esc'); time.sleep(1)
+    vm.click(cx + 130, cy + 80); time.sleep(1.5)          # the Favourites filter
+    vm.shot('133_photos_favourites', 'v3.3 Photos: Favourites (the liked photo has a heart)')
+    vm.click(cx + 40, cy + 80); time.sleep(1)             # All again
+    vm.click(cx + 40, cy + 80); time.sleep(1)             # (twice: a lost mouse move must not fail the search test)
+    vm.type('val', 1.5)                                   # typing searches
+    im = np.asarray(vm.shot('134_photos_search', 'v3.3 Photos: search by name')).astype(int)
+    second = im[cy + 104:cy + 204, cx + 30 + 176:cx + 30 + 176 + 140]
+    first = im[cy + 104:cy + 204, cx + 30:cx + 170]
+    check('photos', 'search "val" leaves one photo (Valley.jpg)', first.std() > 12 and second.std() < 12, (first.std(), second.std()))
+    vm.key('esc'); time.sleep(0.4); vm.key('esc'); time.sleep(1)
 
 def https_tests(vm):
     """v3.1: https - TLS 1.3 to tests/httpsserver.py, certificates from tests/make_certs.py"""
@@ -824,6 +855,8 @@ def boot1_disk():
     check('settings', 'tz and volume saved', 'timezone=3' in ini.replace('+', '') or 'timezone=180' in ini, '')
     check('settings', 'explorer_view saved', 'explorer_view=1' in ini)
     check('dark', 'the dark mode choice is saved in settings.ini', 'dark=0' in ini, '')
+    fav = mtype('/System/photos.ini') or ''
+    check('photos', 'the liked photo is saved in C:\\System\\photos.ini', 'fav=/Pictures/Aurora.bmp' in fav, fav.replace('\r\n', ' '))
     a = mtype('/مرحبا.txt') or ''
     check('arabic', 'an Arabic file name on the disk (UTF-16 long name), its text saved as UTF-8',
           a.startswith('مرحبا بالعالم\nسلام MyOS 3.0') and not mexists('/arabic.txt'), repr(a[:40]))

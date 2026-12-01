@@ -1,6 +1,6 @@
 # MyOS — a Windows-style OS built from scratch
 
-Version 3.2 (stage 32: https for older servers too - TLS 1.2 and P-256). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
+Version 3.3 (stage 33: Photos). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
 desktop (1024x768, mouse, draggable windows, taskbar, Start menu), a FAT32 drive C:,
 and real programs: they are loaded from disk, run in user mode (ring 3) in their own
 protected memory, and share the CPU through preemptive multitasking.
@@ -104,6 +104,13 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   New, Save / Ctrl+S -> C:\Pictures\painting.bmp (a normal BMP; reopened next time)
 - **Music**: plays .wav files from C:\Music (8/16-bit, mono/stereo, 4-48 kHz) with a
   level meter; Space play/stop, arrows choose, +/- volume. Double-click a .wav in Explorer
+- **Photos** (3.3, Start > Photos or `photos`): every picture in C:\Pictures and its
+  folders (Screenshots...) as a grid of thumbnails, made in the background so the window
+  never freezes. Filter by folder or **Favourites**, or just type to search by name. Click
+  a photo to see it big: Left / Right (or the round buttons) for the others, + / - or a
+  double-click to zoom and drag to look around, R turns it (on screen only - the file is
+  not changed), L likes it (kept in C:\System\photos.ini), I shows details, W sets the
+  wallpaper, Space runs a slideshow, Esc goes back. Always dark, like a light table
 - **Pictures**: shows **.jpg / .jpeg**, **.png**, **.gif** and .bmp files up to 6 megapixels:
   JPEG photos (normal and progressive, any subsampling, turned upright using the
   camera's EXIF orientation - phone photos come out the right way up) and every kind of
@@ -330,5 +337,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 30. ✅ Arabic: keyboard layout, joined letters, right-to-left lines, UTF-8 text and Unicode file names (text.c)
 31. ✅ https: TLS 1.3 client with certificate checks (crypto.c, x509.c, tls.c, random.c)
 32. ✅ TLS 1.2 and P-256 key exchange for older servers
-33. A Photos app
-34. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+33. ✅ Photos app (apps/photos.c)
+34. Certificate revocation checks; editing photos (crop, save turned)
+35. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
