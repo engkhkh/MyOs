@@ -57,9 +57,17 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   Right-click an item: Open, Cut, Copy, Paste into folder, Delete, Rename, Properties.
   Right-click empty desktop: New folder, New text file, Paste. After clicking the desktop,
   Del, F2, Enter, Ctrl+C / Ctrl+X / Ctrl+V and Up/Down work on its icons
+- **ZIP files (3.6)**: right-click files or folders in File Explorer > **Compress to ZIP
+  file** packs them into one .zip next to them (deflate compression, folders and long or
+  Arabic names kept; the status bar says how much smaller it got). Double-click a .zip, or
+  right-click > **Extract all**, to unpack it into a new folder named after it. ZIPs made on
+  Windows, macOS or Linux open too (stored and deflated files, checked with CRC-32);
+  entries that would land outside the folder (`../`, `C:`, `/`) or are encrypted are
+  skipped. In the Terminal: `zip <archive.zip> <files or folders...>` and
+  `unzip <archive.zip> [folder]`. Limits: no passwords, no ZIP64 (over 4 GB)
 - **Right-click menus** everywhere:
   - File Explorer, on an item: Open, Open with Notepad, Cut, Copy, Paste into folder,
-    Delete, Rename, Properties. On empty space: View, New folder, New text file, Paste,
+    Delete, Rename, **Compress to ZIP file**, **Extract all** (on a .zip), Properties. On empty space: View, New folder, New text file, Paste,
     Properties of the folder. In the Recycle Bin: Restore, Delete forever, Restore all,
     Empty Recycle Bin
   - **Properties** (also **Alt+Enter**): type, location, size, what a folder contains
@@ -239,7 +247,7 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
 
 ## Shell commands
 Files: dir, cd, type, write <file> <text>, append, copy <a> <b>, ren <a> <name>,
-mkdir, del, disk — names with spaces go in quotes: `type "shopping list.txt"`
+mkdir, del, disk, zip <archive.zip> <items...>, unzip <archive.zip> [folder] — names with spaces go in quotes: `type "shopping list.txt"`
 Apps: notepad [file], explorer [folder], open <app>, taskmgr
 Programs: <name> or run <name>, ps, kill <pid>
 Network: ipconfig, ping <host>, nslookup <host> (Ctrl+C stops ping), web [address]
@@ -268,6 +276,7 @@ beep, gfxbench, bsod / pagefault (crash the kernel on purpose), reboot, shutdown
 | e1000.c | Intel e1000 network card driver (DMA rings, polled) |
 | net.c | Network stack: ARP, IPv4, ICMP ping, UDP, DHCP, DNS, TCP |
 | image.c / image.h | Picture decoding shared by the kernel (wallpaper) and programs: PNG (own inflate), GIF, BMP, smooth resizing |
+| zip.c | ZIP files: deflate compressor (LZ77 + Huffman), creating and safely extracting .zip archives |
 | jpeg.c | JPEG decoder: baseline + progressive, subsampling, restart markers, EXIF orientation |
 | mkmedia.py | Generates the sample songs and pictures (all original) |
 | make_photos.py / media/ | Renders the sample JPEG photos (needs numpy + Pillow); the results are kept in media/ |
@@ -351,5 +360,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 33. ✅ Photos app (apps/photos.c)
 34. ✅ Photo editing: crop, turn, flip, light and colour, Save a copy (PNG)
 35. ✅ Certificate revocation: OCSP stapling (TLS 1.2 and 1.3) and C:\System\revoked.txt
-36. A GitHub Release with the ready-to-run zip
-37. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+36. ✅ ZIP files: Compress to ZIP file / Extract all in File Explorer, zip and unzip in the Terminal
+37. A GitHub Release with the ready-to-run zip
+38. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

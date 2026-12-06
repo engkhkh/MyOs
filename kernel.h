@@ -196,6 +196,9 @@ int fs_mkdir(const char *path);
 int fs_delete(const char *path);
 int fs_rename(const char *path, const char *newname);
 int fs_canonical(const char *path, char *out);   /* fix letter case to match the disk */
+/* zip.c: ZIP files. 0 = ok; msg says what was done (or why not) */
+int zip_create(const char *zip_path, const char *const *paths, int n, char *msg, int max);
+int zip_extract(const char *zip_path, const char *dest, char *msg, int max);
 
 /* shell.c path helpers */
 void path_resolve(const char *base, const char *in, char *out);   /* -> absolute "/a/b" */

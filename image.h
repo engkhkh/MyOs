@@ -36,4 +36,7 @@ const char *image_thumbnail(const uint8_t *data, uint32_t len, struct image *out
 
 /* Does this file name end in .png, .jpg, .jpeg, .gif or .bmp? */
 int image_is_picture_name(const char *name);
+/* raw DEFLATE (as in ZIP files): 0 = ok */
+int inflate_raw(const uint8_t *in, uint32_t len, uint8_t *out, uint32_t outlen, uint32_t *got,
+                void *(*alloc)(uint32_t), void (*release)(void *));
 #endif

@@ -293,6 +293,7 @@ def boot1():
     arabic_tests(vm)
     photos_tests(vm)
     https_tests(vm)
+    zip_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -453,7 +454,7 @@ def menu_tests(vm, x, y, w, cols):
     vm.click(mx_ + 40, my_ + 104); time.sleep(1.2)               # Paste into folder
     vm.shot('68_paste_into', 'v2.2 "Paste into folder" on the Menu folder')
     rclick(vm, ix, iy)
-    vm.click(ix + 40, iy + 200); time.sleep(0.8)                 # Properties
+    vm.click(ix + 40, iy + 235); time.sleep(0.8)                 # Properties (below "Compress to ZIP file" since 3.6)
     vm.shot('69_properties', 'v2.2 Properties of a file')
     vm.key('ret'); time.sleep(0.4)
     vm.key('alt-ret'); time.sleep(0.8)                           # Alt+Enter: Properties of the selected file
@@ -579,6 +580,48 @@ def photos_tests(vm):
     vm.key('ret'); time.sleep(8)                          # Save a copy (PNG)
     vm.shot('136_photos_saved', 'v3.4 Photos: the edited copy, saved next to the original as "Aurora (edited).png"')
     vm.key('esc'); time.sleep(0.6); vm.key('esc'); time.sleep(1)
+
+def zip_tests(vm):
+    """v3.6: ZIP files - zip / unzip in the Terminal, Extract all and Compress to ZIP file in File Explorer"""
+    focus_terminal(vm)
+    vm.cmd('clear')
+    vm.cmd('unzip ziptest.zip', 2)
+    vm.cmd('zip made.zip Docs Pictures/Coast.jpg', 6)
+    vm.cmd('dir ziptest/Pack', 1)
+    vm.shot('137_zip_terminal', 'v3.6 Terminal: unzip a ZIP made on another computer (the unsafe "../" entry is skipped), zip a folder and a picture', (150, 50, 772, 450))
+    vm.cmd('explorer', 1.5)
+    vm.type('ziptest.', 0.4); vm.key('ret'); time.sleep(3)      # double-click / Enter on a .zip: extract it and open the folder
+    vm.shot('138_zip_opened', 'v3.6 File Explorer: opening a .zip extracts it next to itself and opens the new folder')
+    vm.key('backspace'); time.sleep(1)
+    vm.type('reg.t', 0.4); vm.key('compose'); time.sleep(0.6)
+    vm.key('up'); time.sleep(0.2); vm.key('up'); time.sleep(0.4)  # Properties, then "Compress to ZIP file"
+    vm.shot('139_zip_menu', 'v3.6 File Explorer: right-click (or the Menu key) - "Compress to ZIP file"')
+    vm.key('ret'); time.sleep(2)
+    vm.shot('140_zip_made', 'v3.6 File Explorer: reg.zip made and selected; the status bar shows how much smaller it is')
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def zip_disk_checks():
+    import zipfile
+    check('zip', 'unzip: a deflated file came out the same', mtype('/ziptest/Pack/readme.txt') == ZIP_TEXT.decode(), repr((mtype('/ziptest/Pack/readme.txt') or '')[:40]))
+    got = mcopy_out('/ziptest/Pack/sub/data.bin')
+    check('zip', 'unzip: a stored file in a subfolder came out the same', bool(got) and open(got, 'rb').read() == ZIP_BIN, got)
+    check('zip', 'unzip: the Arabic name and its text are kept', (mtype('/ziptest/Pack/ملف.txt') or '') == ZIP_AR.decode(), '')
+    check('zip', 'unzip: the unsafe "../evil.txt" entry is skipped', not mexists('/evil.txt') and not mexists('/ziptest/evil.txt'), '')
+    check('zip', 'Explorer: opening the .zip extracted it into "ziptest (2)"', (mtype('/ziptest (2)/Pack/readme.txt') or '') == ZIP_TEXT.decode(), '')
+    for path, want in (('/made.zip', None), ('/reg.zip', ['reg.txt'])):
+        got, why, ok = mcopy_out(path), 'missing', False
+        if got:
+            try:
+                with zipfile.ZipFile(got) as z:
+                    bad = z.testzip(); names = z.namelist()
+                    same = all(z.read(n) == (open(mcopy_out('/' + n), 'rb').read() if mcopy_out('/' + n) else None)
+                               for n in names if not n.endswith('/') and n != 'Coast.jpg')
+                    if 'Coast.jpg' in names: same = same and z.read('Coast.jpg') == open(MYOS + '/media/Coast.jpg', 'rb').read()
+                    ok = bad is None and same and (names == want if want else ('Coast.jpg' in names and any(n.startswith('Docs/') for n in names)))
+                    why = (len(names), names[:4], bad, same)
+            except Exception as e:
+                why = str(e)
+        check('zip', '%s made by MyOS opens in Python\'s zipfile, CRCs good, contents match the disk' % path[1:], ok, why)
 
 def https_tests(vm):
     """v3.1: https - TLS 1.3 to tests/httpsserver.py, certificates from tests/make_certs.py"""
@@ -908,6 +951,7 @@ def boot1_disk():
                 same = str(e)
         check('screenshot', 'Print Screen saved a PNG of the screen in C:\\Pictures\\Screenshots', ok, (shots, locals().get('same')))
 
+    zip_disk_checks()
     boot1_bin_checks()
 
 def boot2():
@@ -958,7 +1002,7 @@ def host_suites():
     r = run('./fz cases/*.png jcases/*.jpg gcases/*.gif 2>&1 | tail -1')
     check('decoders', 'fuzz: damaged PNG/JPEG/GIF files never crash (ASan+UBSan)', 'no crash' in r.stdout, r.stdout.strip())
     # v3.1 https: the crypto against OpenSSL, and the TLS 1.3 client against OpenSSL's server
-    for name, script in (('crypto', 'crypto_test.py'), ('tls', 'tls_test.py'), ('png', 'png_test.py')):
+    for name, script in (('crypto', 'crypto_test.py'), ('tls', 'tls_test.py'), ('png', 'png_test.py'), ('zip', 'zip_test.py')):
         r = subprocess.run([sys.executable, '-W', 'ignore', HERE + '/' + script], capture_output=True, text=True)
         lines = r.stdout.strip().splitlines()
         for l in lines[:-1]:
@@ -986,6 +1030,22 @@ def add_test_root():
         subprocess.check_call([sys.executable, HERE + '/make_certs.py', W + '/certs'])
     open(OUT + '/revoked.txt', 'w').write(open(MYOS + '/certs/revoked.txt').read() + open(W + '/certs/revoked_qemu.txt').read())
     subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/revoked.txt', '::/System/revoked.txt'])
+    make_test_zip()
+    subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/ziptest.zip', '::/ziptest.zip'])
+
+ZIP_TEXT = ('MyOS can open ZIP files made on other computers.\n' * 40).encode()
+ZIP_BIN = bytes((i * 7 + i // 13) & 255 for i in range(5000))
+ZIP_AR = 'مرحبا من ملف مضغوط\n'.encode()
+
+def make_test_zip():
+    """v3.6: a ZIP made by Python - deflated and stored entries, a subfolder, an Arabic name, and one unsafe name"""
+    import zipfile
+    with zipfile.ZipFile(OUT + '/ziptest.zip', 'w') as z:
+        z.writestr(zipfile.ZipInfo('Pack/'), b'')
+        z.writestr('Pack/readme.txt', ZIP_TEXT, zipfile.ZIP_DEFLATED)
+        z.writestr('Pack/sub/data.bin', ZIP_BIN, zipfile.ZIP_STORED)
+        z.writestr('Pack/ملف.txt', ZIP_AR, zipfile.ZIP_DEFLATED)
+        z.writestr('../evil.txt', b'this must never be written outside the folder', zipfile.ZIP_DEFLATED)
 
 if __name__ == '__main__':
     if os.path.exists(OUT): shutil.rmtree(OUT)

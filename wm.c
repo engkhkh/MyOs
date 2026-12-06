@@ -407,7 +407,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 3.5", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 3.6", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -447,7 +447,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 3.5  -  Revocation checks", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 3.6  -  ZIP files", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -1304,6 +1304,49 @@ static void open_with(const char *app, const char *file) {
     int r = proc_spawn_arg(app, file);
     if (r < 0) wm_proc_crashed(base_name(app), "Could not start the program for this file.");
 }
+/* ---------- ZIP files: Compress to ZIP file / Extract all (zip.c) ---------- */
+static void unique_in(const char *dir, const char *base, const char *ext, char *name, char *path) {
+    for (int n = 1; n < 100; n++) {
+        char *q = cat(name, base);
+        if (n > 1) { q = cat(q, " ("); q = utoa(q, n); q = cat(q, ")"); }
+        cat(q, ext);
+        path_resolve(dir, name, path);
+        if (!fs_stat(path, 0)) return;
+    }
+}
+static void ex_go(const char *p);
+static void render(void);
+/* unpack into a new folder next to the ZIP, named after it; open_after: show that folder */
+static void zip_extract_here(const char *zip, int open_after) {
+    char dir[FS_PATH_MAX], base[FS_NAME_MAX], name[FS_NAME_MAX], dest[FS_PATH_MAX], msg[120];
+    path_resolve(zip, "..", dir);
+    kcpy(base, base_name(zip), FS_NAME_MAX);
+    int k = kstrlen_(base); if (k > 4 && has_ext(base, "zip")) base[k - 4] = 0;
+    unique_in(dir, base, "", name, dest);
+    int r = zip_extract(zip, dest, msg, sizeof msg);
+    if (open_after && r == 0) { open_app(APP_EXPLORER); ex_go(dest); }
+    else if (!kstrcmp(ex_path, dir)) { ex_n = 0; ex_refresh(); ex_select_name(name); }
+    char *q = cat(ex_status, r == 0 ? "Extracted " : "Could not extract: ");
+    char t[80]; kcpy(t, msg, 80); cat(q, t);
+    dirty = 1;
+}
+static void ex_zip(void) {                                     /* the selection into "<name>.zip" */
+    static char paths[64][FS_PATH_MAX];
+    const char *list[64]; int n = 0;
+    for (int i = 0; i < ex_n && n < 64; i++) if (ex_is_sel(i)) { ex_child(i, paths[n]); list[n] = paths[n]; n++; }
+    if (!n || ex_sel < 0) return;
+    char base[FS_NAME_MAX], name[FS_NAME_MAX], zp[FS_PATH_MAX], msg[120];
+    kcpy(base, ex_list[ex_sel].name, FS_NAME_MAX);
+    if (!ex_list[ex_sel].is_dir) { int d = -1; for (int k = 0; base[k]; k++) if (base[k] == '.') d = k; if (d > 0) base[d] = 0; }
+    unique_in(ex_path, base, ".zip", name, zp);
+    ex_say("Compressing...", 0); render(); gfx_present();
+    int r = zip_create(zp, list, n, msg, sizeof msg);
+    ex_status[0] = 0;
+    ex_n = 0; ex_refresh(); if (r == 0) ex_select_name(name);
+    char *q = cat(ex_status, r == 0 ? "Compressed: " : "Could not compress: ");
+    char t[80]; kcpy(t, msg, 80); cat(q, t);
+    dirty = 1;
+}
 /* open a file the way its type wants (folders open in File Explorer) */
 static void open_path(const char *p, int is_dir) {
     const char *name = base_name(p);
@@ -1311,6 +1354,7 @@ static void open_path(const char *p, int is_dir) {
     else if (is_elf(name)) run_program(p);                   /* programs run */
     else if (image_is_picture_name(name)) open_with("/Apps/viewer.elf", p);
     else if (has_ext(name, "wav")) open_with("/Apps/music.elf", p);
+    else if (has_ext(name, "zip")) zip_extract_here(p, 1);   /* a ZIP opens as a folder of its contents */
     else wm_open_file(p);                                    /* everything else opens in Notepad */
 }
 static void ex_open(int i) {
@@ -3497,7 +3541,7 @@ enum { M_OPEN = 1, M_NOTEPAD, M_CUT, M_COPY, M_PASTE_INTO, M_DELETE, M_RENAME, M
        M_N_UNDO, M_N_CUT, M_N_COPY, M_N_PASTE, M_N_ALL, M_N_FIND, M_T_PASTE,
        M_D_OPEN, M_D_CUT, M_D_COPY, M_D_PASTEINTO, M_D_DELETE, M_D_RENAME, M_D_PROPS,
        M_D_NEWFOLDER, M_D_NEWFILE, M_D_PASTE, M_D_ARRANGE,
-       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW };
+       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP };
 
 /* paste the clipboard into another folder; File Explorer stays where it was */
 static void paste_into(const char *folder) {
@@ -3563,6 +3607,9 @@ static void explorer_menu_for(int item, int empty) {
             menu_add("", 0, 0);
             menu_add("Delete       Del", M_DELETE, 0);
             menu_add("Rename       F2", M_RENAME, n > 1);
+            menu_add("", 0, 0);
+            if (n == 1 && !dir && has_ext(ex_list[i].name, "zip")) menu_add("Extract all", M_UNZIP, 0);
+            menu_add("Compress to ZIP file", M_ZIP, 0);
         }
         menu_add("", 0, 0);
         menu_add("Properties   Alt+Enter", M_PROPS, 0);
@@ -3651,6 +3698,8 @@ static void menu_run(int id) {
         { char *q = ex_status + kstrlen_(ex_status); q = cat(q, name); cat(q, ")"); }
         break; }
     case M_DELETE: ex_delete(); break;
+    case M_ZIP: ex_zip(); break;
+    case M_UNZIP: { char p[FS_PATH_MAX]; ex_child(ex_sel, p); zip_extract_here(p, 0); break; }
     case M_RENAME: ex_rename_start(); break;
     case M_PROPS: ex_props_open(0); break;
     case M_FOLDERPROPS: ex_props_open(1); break;

@@ -118,9 +118,17 @@ static int inflate_dynamic(struct bits *s, struct huff *lit, struct huff *dist) 
     return inflate_codes(s, lit, dist);
 }
 /* Unpack a zlib stream into out (whose size is known in advance). 0 = ok. */
+static int inflate_from(const uint8_t *in, uint32_t len, uint32_t start, uint8_t *out, uint32_t outlen, uint32_t *got, void *(*alloc)(uint32_t), void (*release)(void *));
 static int zlib_inflate(const uint8_t *in, uint32_t len, uint8_t *out, uint32_t outlen, uint32_t *got, void *(*alloc)(uint32_t), void (*release)(void *)) {
     if (len < 2 || (in[0] & 15) != 8 || ((in[0] << 8) | in[1]) % 31 || (in[1] & 32)) return -1;
-    struct bits s = { in, len, 2, 0, 0, out, outlen, 0, 0 };
+    return inflate_from(in, len, 2, out, outlen, got, alloc, release);
+}
+/* raw DEFLATE, no zlib header (ZIP files): 0 = ok, *got = bytes written */
+int inflate_raw(const uint8_t *in, uint32_t len, uint8_t *out, uint32_t outlen, uint32_t *got, void *(*alloc)(uint32_t), void (*release)(void *)) {
+    return inflate_from(in, len, 0, out, outlen, got, alloc, release);
+}
+static int inflate_from(const uint8_t *in, uint32_t len, uint32_t start, uint8_t *out, uint32_t outlen, uint32_t *got, void *(*alloc)(uint32_t), void (*release)(void *)) {
+    struct bits s = { in, len, start, 0, 0, out, outlen, 0, 0 };
     struct huff *t = alloc(sizeof(struct huff) * 2);      /* two decoders: ~1.2 KB, kept off the small stack */
     if (!t) return -1;
     int last, r = 0;
