@@ -243,24 +243,37 @@ static void cmd_copy(const char *arg) {
 }
 
 /* zip <archive.zip> <item> [item...] ; unzip <archive.zip> [folder] */
+/* "-p <password>" in front of the arguments (zip / unzip) */
+static const char *take_password(const char *arg, char *pw, int max) {
+    char t[FS_PATH_MAX]; pw[0] = 0;
+    const char *rest = arg2(arg, t);
+    if (kstrcmp(t, "-p")) return arg;
+    rest = arg2(rest, t);
+    int i = 0; for (; t[i] && i < max - 1; i++) pw[i] = t[i];
+    pw[i] = 0;
+    return rest;
+}
 static void cmd_zip(const char *arg) {
     if (!need_disk()) return;
     static char items[16][FS_PATH_MAX];
     const char *list[16]; int n = 0;
-    char a[FS_PATH_MAX], zp[FS_PATH_MAX], msg[120];
+    char a[FS_PATH_MAX], zp[FS_PATH_MAX], msg[120], pw[64];
+    arg = take_password(arg, pw, sizeof pw);
     const char *rest = arg2(arg, a);
     while (n < 16) { char t[FS_PATH_MAX]; rest = arg2(rest, t); if (!t[0]) break; path_resolve(cwd, t, items[n]); list[n] = items[n]; n++; }
-    if (!a[0] || !n) { con_print("Usage: zip <archive.zip> <files or folders...>\n"); return; }
+    if (!a[0] || !n) { con_print("Usage: zip [-p password] <archive.zip> <files or folders...>\n"); return; }
     path_resolve(cwd, a, zp);
     con_print("Compressing...\n");
-    int r = zip_create(zp, list, n, msg, sizeof msg);
+    int r = zip_create(zp, list, n, pw, msg, sizeof msg);
+    for (int i = 0; i < 64; i++) pw[i] = 0;
     con_print(r == 0 ? "Done: " : "Could not compress: "); con_print(msg); con_print("\n");
 }
 static void cmd_unzip(const char *arg) {
     if (!need_disk()) return;
-    char a[FS_PATH_MAX], b[FS_PATH_MAX], zp[FS_PATH_MAX], dest[FS_PATH_MAX], msg[120];
+    char a[FS_PATH_MAX], b[FS_PATH_MAX], zp[FS_PATH_MAX], dest[FS_PATH_MAX], msg[120], pw[64];
+    arg = take_password(arg, pw, sizeof pw);
     arg2(arg2(arg, a), b);
-    if (!a[0]) { con_print("Usage: unzip <archive.zip> [folder]\n"); return; }
+    if (!a[0]) { con_print("Usage: unzip [-p password] <archive.zip> [folder]\n"); return; }
     path_resolve(cwd, a, zp);
     if (b[0]) path_resolve(cwd, b, dest);
     else {                                                      /* a folder named after the ZIP, next to it */
@@ -268,8 +281,10 @@ static void cmd_unzip(const char *arg) {
         dest[k] = 0;
         if (k > 4 && dest[k - 4] == '.' && (dest[k - 3] | 32) == 'z') dest[k - 4] = 0;
     }
-    int r = zip_extract(zp, dest, msg, sizeof msg);
-    con_print(r == 0 ? "Extracted " : "Could not extract: "); con_print(msg); con_print("\n");
+    int r = zip_extract(zp, dest, pw, msg, sizeof msg);
+    for (int i = 0; i < 64; i++) pw[i] = 0;
+    con_print(r == 0 ? "Extracted " : "Could not extract: "); con_print(msg);
+    con_print(r == -2 ? "  (unzip -p <password> ...)\n" : "\n");
 }
 
 /* ---------- commands ---------- */
@@ -287,7 +302,7 @@ static void run(const char *cmd) {
         con_color(14); con_print("Files:   "); con_color(7); con_print("dir, cd <dir>, type <file>, write <file> <text>,\n");
         con_print("         append <file> <text>, copy <a> <b>, ren <a> <name>,\n");
         con_print("         mkdir <name>, del <name>, disk,\n");
-        con_print("         zip <archive.zip> <files or folders...>, unzip <archive.zip> [folder]\n");
+        con_print("         zip [-p pw] <archive.zip> <items...>, unzip [-p pw] <archive.zip> [folder]\n");
         con_color(14); con_print("Screen:  "); con_color(7); con_print("clear, color, echo, magnify <2-8>|off, filter grey|invert|contrast|off\n");
         con_color(14); con_print("Apps:    "); con_color(7); con_print("notepad [file], explorer [dir], open <app>\n");
         con_color(14); con_print("Programs:"); con_color(7); con_print(" run <name> (or just type its name), ps, kill <pid>,\n");
@@ -298,7 +313,7 @@ static void run(const char *cmd) {
         con_color(14); con_print("Desktop: "); con_color(7); con_print("lock, password <new>|off, screenshot, notify <text>, theme dark|light\n");
         con_color(14); con_print("Power:   "); con_color(7); con_print("reboot, shutdown\n");
     } else if (!kstrcmp(cmd, "about") || !kstrcmp(cmd, "ver")) {
-        con_print("MyOS 3.7 - 32-bit x86. Settings, networking, sound, multitasking,\n");
+        con_print("MyOS 3.8 - 32-bit x86. Settings, networking, sound, multitasking,\n");
         con_print("FAT32 disk, graphics desktop, mouse, windows. Built from scratch.\n");
     } else if (!kstrcmp(cmd, "mem")) {
         struct mm_stats st; mm_stats(&st);
@@ -529,7 +544,7 @@ void con_key(int k) {
 
 void con_init(void) {
     clear();
-    con_color(11); con_print("MyOS [Version 3.7]\n"); con_color(7);
+    con_color(11); con_print("MyOS [Version 3.8]\n"); con_color(7);
     con_print("Type 'help' for commands. Up/Down arrows recall history.\n");
     if (fs_mounted()) { con_print("Drive C: ready, "); con_num(fs_free_kb() / 1024); con_print(" MB free.\n\n"); }
     else con_print("No FAT32 disk found: file commands are unavailable.\n\n");

@@ -294,6 +294,7 @@ def boot1():
     photos_tests(vm)
     https_tests(vm)
     zip_tests(vm)
+    pwzip_tests(vm)
     access_tests(vm)
 
     # ---- Start menu
@@ -455,7 +456,7 @@ def menu_tests(vm, x, y, w, cols):
     vm.click(mx_ + 40, my_ + 104); time.sleep(1.2)               # Paste into folder
     vm.shot('68_paste_into', 'v2.2 "Paste into folder" on the Menu folder')
     rclick(vm, ix, iy)
-    vm.click(ix + 40, iy + 235); time.sleep(0.8)                 # Properties (below "Compress to ZIP file" since 3.6)
+    vm.click(ix + 40, iy + 261); time.sleep(0.8)                 # Properties (below the ZIP items since 3.6 / 3.8)
     vm.shot('69_properties', 'v2.2 Properties of a file')
     vm.key('ret'); time.sleep(0.4)
     vm.key('alt-ret'); time.sleep(0.8)                           # Alt+Enter: Properties of the selected file
@@ -595,7 +596,7 @@ def zip_tests(vm):
     vm.shot('138_zip_opened', 'v3.6 File Explorer: opening a .zip extracts it next to itself and opens the new folder')
     vm.key('backspace'); time.sleep(1)
     vm.type('reg.t', 0.4); vm.key('compose'); time.sleep(0.6)
-    vm.key('up'); time.sleep(0.2); vm.key('up'); time.sleep(0.4)  # Properties, then "Compress to ZIP file"
+    vm.key('up'); time.sleep(0.2); vm.key('up'); time.sleep(0.2); vm.key('up'); time.sleep(0.4)  # Properties, with password, then "Compress to ZIP file"
     vm.shot('139_zip_menu', 'v3.6 File Explorer: right-click (or the Menu key) - "Compress to ZIP file"')
     vm.key('ret'); time.sleep(2)
     vm.shot('140_zip_made', 'v3.6 File Explorer: reg.zip made and selected; the status bar shows how much smaller it is')
@@ -650,6 +651,60 @@ def access_tests(vm):
     back = np.asarray(vm.shot('150_magnifier_off', 'v3.7 Win + Esc: the Magnifier is off')).astype(int)
     same = (np.abs(back - before).sum(-1) == 0).mean()
     check('access', 'Win + Esc turns the Magnifier off (the screen is as before)', same > 0.97, round(same, 4))
+
+def pwzip_tests(vm):
+    """v3.8: ZIPs with a password - AES-256 made and opened, old ZipCrypto opened, wrong passwords refused"""
+    focus_terminal(vm)
+    vm.cmd('clear')
+    vm.cmd('unzip secret.zip', 1)
+    vm.cmd('unzip -p nope secret.zip', 2)
+    vm.cmd('unzip -p sesame38 secret.zip', 3)
+    vm.cmd('unzip -p oldpass old.zip', 2)
+    vm.cmd('zip -p MyOS38 locked.zip Docs', 8)
+    vm.shot('151_pwzip_terminal', 'v3.8 Terminal: a protected ZIP asks for its password, a wrong one is refused, AES-256 and old ZipCrypto open, zip -p makes one', (150, 50, 772, 450))
+    vm.cmd('explorer', 1.5)
+    vm.type('vault', 0.4); vm.key('ret'); time.sleep(2)
+    vm.shot('152_pwzip_ask', 'v3.8 File Explorer: opening a protected ZIP asks for the password (shown as stars)')
+    vm.type('guess\n', 3)
+    vm.shot('153_pwzip_wrong', 'v3.8 a wrong password: nothing is unpacked, try again')
+    vm.type('sesame38\n', 4)
+    vm.shot('154_pwzip_opened', 'v3.8 the right password: unpacked into "vault" and opened')
+    vm.key('backspace'); time.sleep(1)
+    vm.type('reg.t', 0.4); vm.key('compose'); time.sleep(0.6)
+    vm.key('up'); time.sleep(0.2); vm.key('up'); time.sleep(0.4)   # Properties, then "Compress with password..."
+    vm.shot('155_pwzip_menu', 'v3.8 right-click: "Compress with password..."')
+    vm.key('ret'); time.sleep(0.8)
+    vm.type('Secret 38', 0.5)
+    vm.shot('156_pwzip_new', 'v3.8 the password for the new ZIP (AES-256)')
+    vm.key('ret'); time.sleep(5)
+    vm.shot('157_pwzip_made', 'v3.8 "reg (2).zip" made with AES-256')
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def pwzip_disk_checks():
+    import pyzipper, zipfile
+    check('pwzip', 'unzip -p: an AES-256 ZIP from another program opens (deflated + stored)',
+          mtype('/secret/Pack/plan.txt') == PW_TEXT.decode() and (lambda g: bool(g) and open(g, 'rb').read() == ZIP_BIN)(mcopy_out('/secret/Pack/data.bin')), '')
+    check('pwzip', 'unzip -p: an old ZipCrypto ZIP (zip -P) opens', mtype('/old/note.txt') == PW_TEXT.decode(), '')
+    check('pwzip', 'Explorer: after one wrong try, the right password unpacked "vault"', mtype('/vault/Pack/plan.txt') == PW_TEXT.decode() and not mexists('/vault (2)'), '')
+    for path, pw, want in (('/locked.zip', b'MyOS38', None), ('/reg (2).zip', b'Secret 38', ['reg.txt'])):
+        got, ok, why = mcopy_out(path), False, 'missing'
+        if got:
+            try:
+                with zipfile.ZipFile(got) as z:
+                    locked = all(i.flag_bits & 1 for i in z.infolist() if not i.is_dir())
+                    try: z.read([n for n in z.namelist() if not n.endswith('/')][0]); opened_without = True
+                    except Exception: opened_without = False
+                with pyzipper.AESZipFile(got) as z:
+                    z.setpassword(pw); names = z.namelist()
+                    same = all(z.read(n) == open(mcopy_out('/' + n), 'rb').read() for n in names if not n.endswith('/'))
+                    try:
+                        z.setpassword(b'wrong'); z.read([n for n in names if not n.endswith('/')][0]); wrong_ok = True
+                    except Exception: wrong_ok = False
+                ok = locked and not opened_without and same and not wrong_ok and (names == want if want else any(n.startswith('Docs/') for n in names))
+                why = (len(names), names[:3], locked, opened_without, same, wrong_ok)
+            except Exception as e:
+                why = str(e)
+        check('pwzip', '%s made by MyOS is AES-256: opens in pyzipper only with the password, contents match' % path[1:], ok, why)
 
 def zip_disk_checks():
     import zipfile
@@ -1004,6 +1059,7 @@ def boot1_disk():
         check('screenshot', 'Print Screen saved a PNG of the screen in C:\\Pictures\\Screenshots', ok, (shots, locals().get('same')))
 
     zip_disk_checks()
+    pwzip_disk_checks()
     boot1_bin_checks()
 
 def boot2():
@@ -1084,6 +1140,23 @@ def add_test_root():
     subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/revoked.txt', '::/System/revoked.txt'])
     make_test_zip()
     subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/ziptest.zip', '::/ziptest.zip'])
+    make_password_zips()
+    for n in ('secret.zip', 'vault.zip', 'old.zip'):
+        subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/' + n, '::/' + n])
+
+PW_TEXT = ('Meet at the old harbour at nine. Bring the map.\n' * 30).encode()
+def make_password_zips():
+    """v3.8: AES-256 ZIPs (pyzipper, like 7-Zip / WinZip) and an old ZipCrypto one (Info-ZIP zip -P)"""
+    import pyzipper
+    for name in ('secret.zip', 'vault.zip'):
+        with pyzipper.AESZipFile(OUT + '/' + name, 'w', compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as z:
+            z.setpassword(b'sesame38')
+            z.writestr('Pack/plan.txt', PW_TEXT)
+            z.writestr('Pack/data.bin', ZIP_BIN, compress_type=pyzipper.ZIP_STORED)   # stored
+    tmp = OUT + '/zc'; os.makedirs(tmp, exist_ok=True)
+    open(tmp + '/note.txt', 'wb').write(PW_TEXT)
+    if os.path.exists(OUT + '/old.zip'): os.remove(OUT + '/old.zip')
+    subprocess.check_call(['zip', '-q', '-P', 'oldpass', OUT + '/old.zip', 'note.txt'], cwd=tmp)
 
 ZIP_TEXT = ('MyOS can open ZIP files made on other computers.\n' * 40).encode()
 ZIP_BIN = bytes((i * 7 + i // 13) & 255 for i in range(5000))

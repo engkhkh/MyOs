@@ -64,7 +64,13 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   Windows, macOS or Linux open too (stored and deflated files, checked with CRC-32);
   entries that would land outside the folder (`../`, `C:`, `/`) or are encrypted are
   skipped. In the Terminal: `zip <archive.zip> <files or folders...>` and
-  `unzip <archive.zip> [folder]`. Limits: no passwords, no ZIP64 (over 4 GB)
+  `unzip <archive.zip> [folder]`. Limit: no ZIP64 (over 4 GB)
+- **ZIPs with a password (3.8)**: right-click > **Compress with password...** makes a ZIP
+  encrypted with **AES-256** (the WinZip standard that 7-Zip, WinRAR and WinZip open; a
+  random salt per file, PBKDF2 keys, an HMAC that catches any change). Opening a protected
+  ZIP asks for the password in File Explorer; a wrong one unpacks nothing. Old "ZipCrypto"
+  ZIPs (made by Windows 10 and `zip -e`) open too, but MyOS never makes them: that scheme is
+  easy to break. Terminal: `zip -p <password> ...` and `unzip -p <password> ...`
 - **Accessibility (3.7)**:
   - **Magnifier**: Win + Plus makes the whole screen bigger (200%, 300%, 400%, 600%, 800%),
     centred on the pointer - move the mouse to look around. Win + Minus zooms out, Win + Esc
@@ -255,7 +261,7 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
 
 ## Shell commands
 Files: dir, cd, type, write <file> <text>, append, copy <a> <b>, ren <a> <name>,
-mkdir, del, disk, zip <archive.zip> <items...>, unzip <archive.zip> [folder] — names with spaces go in quotes: `type "shopping list.txt"`
+mkdir, del, disk, zip [-p password] <archive.zip> <items...>, unzip [-p password] <archive.zip> [folder] — names with spaces go in quotes: `type "shopping list.txt"`
 Apps: notepad [file], explorer [folder], open <app>, taskmgr
 Programs: <name> or run <name>, ps, kill <pid>
 Network: ipconfig, ping <host>, nslookup <host> (Ctrl+C stops ping), web [address]
@@ -285,7 +291,7 @@ beep, gfxbench, bsod / pagefault (crash the kernel on purpose), reboot, shutdown
 | e1000.c | Intel e1000 network card driver (DMA rings, polled) |
 | net.c | Network stack: ARP, IPv4, ICMP ping, UDP, DHCP, DNS, TCP |
 | image.c / image.h | Picture decoding shared by the kernel (wallpaper) and programs: PNG (own inflate), GIF, BMP, smooth resizing |
-| zip.c | ZIP files: deflate compressor (LZ77 + Huffman), creating and safely extracting .zip archives |
+| zip.c | ZIP files: deflate compressor (LZ77 + Huffman), creating and safely extracting .zip archives, AES-256 passwords (and opening old ZipCrypto) |
 | jpeg.c | JPEG decoder: baseline + progressive, subsampling, restart markers, EXIF orientation |
 | mkmedia.py | Generates the sample songs and pictures (all original) |
 | make_photos.py / media/ | Renders the sample JPEG photos (needs numpy + Pillow); the results are kept in media/ |
@@ -371,5 +377,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 35. ✅ Certificate revocation: OCSP stapling (TLS 1.2 and 1.3) and C:\System\revoked.txt
 36. ✅ ZIP files: Compress to ZIP file / Extract all in File Explorer, zip and unzip in the Terminal
 37. ✅ Accessibility: Magnifier (Win + Plus / Minus / Esc) and colour filters (Greyscale, Inverted, High contrast)
-38. A GitHub Release with the ready-to-run zip
-39. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+38. ✅ ZIPs with a password: AES-256 (Compress with password..., zip -p), opening AES and old ZipCrypto ZIPs
+39. A GitHub Release with the ready-to-run zip
+40. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

@@ -407,7 +407,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 3.7", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 3.8", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -447,7 +447,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 3.7  -  Accessibility", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 3.8  -  Password ZIPs", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -1090,6 +1090,9 @@ static int ex_collapse = -1;               /* pressed on a group: select just th
 static int band_on, band_x0, band_y0, band_x1, band_y1, band_add;   /* the selection box (window coords) */
 static unsigned char band_base[EX_MAX];    /* what was selected before a Ctrl+box */
 static int ex_confirm;                     /* 1 while "delete folder and contents?" is shown */
+static int ex_pw;                          /* the password bar: 1 = for a new ZIP, 2 = to open a protected ZIP */
+static char ex_pw_buf[64], ex_pw_zip[FS_PATH_MAX];
+static int ex_pw_open_after, ex_pw_wrong;
 static int ex_confirm_count;
 
 /* ---------- the Recycle Bin: C:\$Recycle holds R1, R2, ... and R1.inf (the original path) ---------- */
@@ -1282,7 +1285,7 @@ static void say_count(const char *a, int n, const char *b) {   /* "Moved 3 items
 static void ex_go(const char *path) {
     if (same_ci(path, BIN) && fs_stat(BIN, 0) != 2) fs_mkdir(BIN);   /* an empty bin may not exist yet */
     if (!fs_canonical(path, ex_path)) kcpy(ex_path, path, FS_PATH_MAX);
-    ex_sel = -1; ex_scroll = 0; ex_iscroll = 0; ex_status[0] = 0; ex_renaming = 0; ex_confirm = 0;
+    ex_sel = -1; ex_scroll = 0; ex_iscroll = 0; ex_status[0] = 0; ex_renaming = 0; ex_confirm = 0; ex_pw = 0;
     ex_n = 0; ex_unmark(); ex_anchor = -1;
     ex_refresh();
 }
@@ -1317,20 +1320,32 @@ static void unique_in(const char *dir, const char *base, const char *ext, char *
 static void ex_go(const char *p);
 static void render(void);
 /* unpack into a new folder next to the ZIP, named after it; open_after: show that folder */
-static void zip_extract_here(const char *zip, int open_after) {
+static void ex_pw_clear(void) { for (int i = 0; i < (int)sizeof ex_pw_buf; i++) ex_pw_buf[i] = 0; ex_pw = 0; ex_pw_wrong = 0; }
+static void zip_extract_pw(const char *zip, int open_after, const char *pw) {
     char dir[FS_PATH_MAX], base[FS_NAME_MAX], name[FS_NAME_MAX], dest[FS_PATH_MAX], msg[120];
     path_resolve(zip, "..", dir);
     kcpy(base, base_name(zip), FS_NAME_MAX);
     int k = kstrlen_(base); if (k > 4 && has_ext(base, "zip")) base[k - 4] = 0;
     unique_in(dir, base, "", name, dest);
-    int r = zip_extract(zip, dest, msg, sizeof msg);
+    int r = zip_extract(zip, dest, pw, msg, sizeof msg);
+    if (r == -2) {                                             /* protected: ask for the password in the ZIP's folder */
+        int wrong = pw && pw[0];
+        if (!find(APP_EXPLORER) || kstrcmp(ex_path, dir)) { open_app(APP_EXPLORER); ex_go(dir); }
+        else open_app(APP_EXPLORER);
+        ex_select_name(base_name(zip));
+        ex_pw_clear(); ex_pw = 2; ex_pw_wrong = wrong; ex_pw_open_after = open_after;
+        kcpy(ex_pw_zip, zip, FS_PATH_MAX);
+        dirty = 1;
+        return;
+    }
     if (open_after && r == 0) { open_app(APP_EXPLORER); ex_go(dest); }
     else if (!kstrcmp(ex_path, dir)) { ex_n = 0; ex_refresh(); ex_select_name(name); }
     char *q = cat(ex_status, r == 0 ? "Extracted " : "Could not extract: ");
     char t[80]; kcpy(t, msg, 80); cat(q, t);
     dirty = 1;
 }
-static void ex_zip(void) {                                     /* the selection into "<name>.zip" */
+static void zip_extract_here(const char *zip, int open_after) { zip_extract_pw(zip, open_after, 0); }
+static void ex_zip_pw(const char *pw) {                        /* the selection into "<name>.zip" */
     static char paths[64][FS_PATH_MAX];
     const char *list[64]; int n = 0;
     for (int i = 0; i < ex_n && n < 64; i++) if (ex_is_sel(i)) { ex_child(i, paths[n]); list[n] = paths[n]; n++; }
@@ -1340,12 +1355,21 @@ static void ex_zip(void) {                                     /* the selection 
     if (!ex_list[ex_sel].is_dir) { int d = -1; for (int k = 0; base[k]; k++) if (base[k] == '.') d = k; if (d > 0) base[d] = 0; }
     unique_in(ex_path, base, ".zip", name, zp);
     ex_say("Compressing...", 0); render(); gfx_present();
-    int r = zip_create(zp, list, n, msg, sizeof msg);
+    int r = zip_create(zp, list, n, pw, msg, sizeof msg);
     ex_status[0] = 0;
     ex_n = 0; ex_refresh(); if (r == 0) ex_select_name(name);
     char *q = cat(ex_status, r == 0 ? "Compressed: " : "Could not compress: ");
     char t[80]; kcpy(t, msg, 80); cat(q, t);
     dirty = 1;
+}
+static void ex_zip(void) { ex_zip_pw(0); }
+static void ex_pw_submit(void) {
+    if (!ex_pw_buf[0]) { dirty = 1; return; }
+    char pw[64]; kcpy(pw, ex_pw_buf, 64);
+    int kind = ex_pw; ex_pw_clear();
+    if (kind == 1) ex_zip_pw(pw);
+    else zip_extract_pw(ex_pw_zip, ex_pw_open_after, pw);
+    for (int i = 0; i < 64; i++) pw[i] = 0;
 }
 /* open a file the way its type wants (folders open in File Explorer) */
 static void open_path(const char *p, int is_dir) {
@@ -1964,7 +1988,26 @@ bottom:
         gfx_clip(x, y, w, h);
     }
     int nsel = ex_nsel();
-    if (ex_confirm && (nsel || ex_confirm_kind == 2)) {        /* "are you sure?" bar */
+    if (ex_pw) {                                               /* the password bar */
+        int by = y + h - 22 - 48;
+        gfx_fill(x, by, w, 48, 0xEFF6FF);
+        gfx_fill(x, by, w, 1, C_ACCENT);
+        char m[96], *q;
+        if (ex_pw == 1) cat(m, "Password for the new ZIP (AES-256):");
+        else { char nm[40]; kcpy(nm, base_name(ex_pw_zip), 40); q = cat(m, "\""); q = cat(q, nm); cat(q, "\" is protected. Password:"); }
+        gfx_text(x + 12, by + 6, m, 0x1E3A8A, 1);
+        if (ex_pw_wrong) gfx_text(x + 12, by + 26, "Wrong password - try again.", 0xB91C1C, 1);
+        else gfx_text(x + 12, by + 26, ex_pw == 1 ? "Keep it safe: it can't be recovered." : "Enter to open, Esc to cancel.", C_MUTED, 0);
+        char stars[64]; int n = 0;
+        for (int i = 0; ex_pw_buf[i] && n < 63; i++) if ((ex_pw_buf[i] & 0xC0) != 0x80) stars[n++] = '*';
+        stars[n] = 0;
+        int fx = x + w - 172 - 190;
+        textbox(fx, by + 13, 180, stars, 1);
+        gfx_rfill(x + w - 172, by + 12, 80, 26, 4, hover_key == 1112 ? 0x1D4ED8 : C_ACCENT);
+        gfx_text(x + w - 172 + 32, by + 17, "OK", C_WHITE, 1);
+        button(x + w - 86, by + 13, 76, "Cancel", hover_key == 1113);
+    }
+    else if (ex_confirm && (nsel || ex_confirm_kind == 2)) {        /* "are you sure?" bar */
         int by = y + h - 22 - 48;
         gfx_fill(x, by, w, 48, 0xFEF3C7);
         gfx_fill(x, by, w, 1, 0xF59E0B);
@@ -2002,6 +2045,14 @@ bottom:
 
 static int explorer_hover(int lx, int ly, int w, int h) {
     if (ex_props) return props_hit(lx, ly, w, h) ? 1120 : -1;
+    if (ex_pw) {
+        int by = h - 22 - 48 + 12;
+        if (ly >= by && ly < by + 26) {
+            if (lx >= w - 172 && lx < w - 92) return 1112;
+            if (lx >= w - 86 && lx < w - 10) return 1113;
+        }
+        return -1;
+    }
     if (ex_confirm) {
         int by = h - 22 - 48 + 12;
         if (ly >= by && ly < by + 26) {
@@ -2026,6 +2077,11 @@ static void explorer_click_rest(int hv, int lx, int ly, int w, int h);
 static void explorer_click(int lx, int ly, int w, int h) {
     int hv = explorer_hover(lx, ly, w, h);
     if (ex_props) { if (hv == 1120) ex_props = 0; return; }   /* only OK counts while Properties is up */
+    if (ex_pw) {                                               /* only the password bar's buttons */
+        if (hv == 1112) ex_pw_submit();
+        else if (hv == 1113) { ex_pw_clear(); ex_say("Cancelled", 0); }
+        return;
+    }
     if (ex_confirm) {                                          /* only the bar's buttons count while it is up */
         if (hv == 1110) ex_delete_now();
         else if (hv == 1111) { ex_confirm = 0; ex_say("Delete cancelled", 0); }
@@ -2130,6 +2186,12 @@ static void band_end(void) {
 
 static void explorer_key(int k) {
     if (ex_props) { if (k == '\n' || k == KEY_ESC || k == ' ') ex_props = 0; return; }
+    if (ex_pw) {
+        if (k == '\n') ex_pw_submit();
+        else if (k == KEY_ESC) { ex_pw_clear(); ex_say("Cancelled", 0); }
+        else if (field_key(ex_pw_buf, sizeof ex_pw_buf, k)) ex_pw_wrong = 0;
+        return;
+    }
     if (ex_confirm) {
         if (k == '\n' || k == 'y' || k == 'Y') ex_delete_now();
         else if (k == KEY_ESC || k == 'n' || k == 'N') { ex_confirm = 0; ex_say("Delete cancelled", 0); }
@@ -3576,7 +3638,7 @@ enum { M_OPEN = 1, M_NOTEPAD, M_CUT, M_COPY, M_PASTE_INTO, M_DELETE, M_RENAME, M
        M_N_UNDO, M_N_CUT, M_N_COPY, M_N_PASTE, M_N_ALL, M_N_FIND, M_T_PASTE,
        M_D_OPEN, M_D_CUT, M_D_COPY, M_D_PASTEINTO, M_D_DELETE, M_D_RENAME, M_D_PROPS,
        M_D_NEWFOLDER, M_D_NEWFILE, M_D_PASTE, M_D_ARRANGE,
-       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP };
+       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP, M_ZIPPW };
 
 /* paste the clipboard into another folder; File Explorer stays where it was */
 static void paste_into(const char *folder) {
@@ -3622,7 +3684,7 @@ static void explorer_menu(int lx, int ly, int cw, int ch) {
     explorer_menu_for(hv >= 1200 ? hv - 1200 : -1, ly >= (cfg.explorer_view ? 70 : EX_TOP) && ly < ch - 22);
 }
 static void explorer_menu_for(int item, int empty) {
-    if (ex_props || ex_confirm) return;
+    if (ex_props || ex_confirm || ex_pw) return;
     if (ex_renaming) ex_rename_commit();
     menu_start();
     if (item >= 0) {                                           /* on an item */
@@ -3645,6 +3707,7 @@ static void explorer_menu_for(int item, int empty) {
             menu_add("", 0, 0);
             if (n == 1 && !dir && has_ext(ex_list[i].name, "zip")) menu_add("Extract all", M_UNZIP, 0);
             menu_add("Compress to ZIP file", M_ZIP, 0);
+            menu_add("Compress with password...", M_ZIPPW, 0);
         }
         menu_add("", 0, 0);
         menu_add("Properties   Alt+Enter", M_PROPS, 0);
@@ -3734,6 +3797,7 @@ static void menu_run(int id) {
         break; }
     case M_DELETE: ex_delete(); break;
     case M_ZIP: ex_zip(); break;
+    case M_ZIPPW: ex_pw_clear(); ex_pw = 1; ex_confirm = 0; ex_status[0] = 0; break;
     case M_UNZIP: { char p[FS_PATH_MAX]; ex_child(ex_sel, p); zip_extract_here(p, 0); break; }
     case M_RENAME: ex_rename_start(); break;
     case M_PROPS: ex_props_open(0); break;

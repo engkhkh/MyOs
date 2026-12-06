@@ -20,7 +20,13 @@ void sha512_final(struct sha512 *c, uint8_t *out);      /* 64 bytes, or 48 for S
 void sha384(const void *data, int len, uint8_t out[48]);
 void sha512(const void *data, int len, uint8_t out[64]);
 
-void sha1(const void *data, int len, uint8_t out[20]);   /* only for OCSP certificate IDs */
+struct sha1 { uint32_t h[5]; uint8_t buf[64]; uint32_t n, total; };
+void sha1_init(struct sha1 *c);
+void sha1_update(struct sha1 *c, const void *data, int len);
+void sha1_final(struct sha1 *c, uint8_t out[20]);
+void sha1(const void *data, int len, uint8_t out[20]);   /* OCSP certificate IDs; password ZIPs */
+void hmac_sha1(const uint8_t *key, int klen, const void *data, int len, uint8_t out[20]);
+void pbkdf2_sha1(const uint8_t *pw, int pwlen, const uint8_t *salt, int slen, int iters, uint8_t *out, int outlen);
 /* hash by id: 1 = SHA-256, 2 = SHA-384, 3 = SHA-512. Returns the length or 0. */
 int  hash_any(int id, const void *data, int len, uint8_t *out);
 
@@ -37,6 +43,9 @@ void chacha20_poly1305_seal(const uint8_t key[32], const uint8_t nonce[12], cons
 int  chacha20_poly1305_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, int alen,
                             uint8_t *data, int len, const uint8_t tag[16]);   /* 1 = genuine */
 
+struct aes { uint8_t rk[240]; int nr; };    /* any key size (password ZIPs: 256 bits) */
+void aes_init(struct aes *a, const uint8_t *key, int klen);
+void aes_encrypt(const struct aes *a, const uint8_t in[16], uint8_t out[16]);
 struct aes128 { uint8_t rk[176]; };
 void aes128_init(struct aes128 *a, const uint8_t key[16]);
 void aes128_encrypt(const struct aes128 *a, const uint8_t in[16], uint8_t out[16]);

@@ -862,37 +862,109 @@ void tls12_prf(const u8 *secret, int slen, const char *label, const u8 *seed, in
 }
 
 
-/* =========================== SHA-1 (only for OCSP's certificate IDs) =========================== */
-void sha1(const void *data, int len, u8 out[20]) {
-    u32 h[5] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 };
-    const u8 *p = data;
-    u8 blk[64];
-    int total = len, done = 0, padded = 0;
-    while (!padded) {
-        int k = len - done;
-        if (k >= 64) { mcpy(blk, p + done, 64); done += 64; }
-        else {                                      /* the last block(s): 0x80, zeros, the bit length */
-            mset(blk, 0, 64);
-            if (k >= 0) { mcpy(blk, p + done, k); blk[k] = 0x80; done = len + 1; }
-            if (k < 56) {
-                u32 bits_hi = (u32)total >> 29, bits_lo = (u32)total << 3;
-                put_be32(blk + 56, bits_hi); put_be32(blk + 60, bits_lo);
-                padded = 1;
-            }
-        }
-        u32 w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-        for (int i = 0; i < 16; i++) w[i] = be32(blk + 4 * i);
-        for (int i = 16; i < 80; i++) w[i] = ROL(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-        for (int i = 0; i < 80; i++) {
-            u32 f, kk;
-            if (i < 20) { f = (b & c) | (~b & d); kk = 0x5A827999; }
-            else if (i < 40) { f = b ^ c ^ d; kk = 0x6ED9EBA1; }
-            else if (i < 60) { f = (b & c) | (b & d) | (c & d); kk = 0x8F1BBCDC; }
-            else { f = b ^ c ^ d; kk = 0xCA62C1D6; }
-            u32 t = ROL(a, 5) + f + e + kk + w[i];
-            e = d; d = c; c = ROL(b, 30); b = a; a = t;
-        }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+/* =========================== SHA-1 (OCSP certificate IDs, and password ZIPs' PBKDF2) =========================== */
+static void sha1_block(u32 h[5], const u8 *blk) {
+    u32 w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    for (int i = 0; i < 16; i++) w[i] = be32(blk + 4 * i);
+    for (int i = 16; i < 80; i++) w[i] = ROL(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    for (int i = 0; i < 80; i++) {
+        u32 f, kk;
+        if (i < 20) { f = (b & c) | (~b & d); kk = 0x5A827999; }
+        else if (i < 40) { f = b ^ c ^ d; kk = 0x6ED9EBA1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); kk = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; kk = 0xCA62C1D6; }
+        u32 t = ROL(a, 5) + f + e + kk + w[i];
+        e = d; d = c; c = ROL(b, 30); b = a; a = t;
     }
-    for (int i = 0; i < 5; i++) put_be32(out + 4 * i, h[i]);
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+void sha1_init(struct sha1 *c) {
+    c->h[0] = 0x67452301; c->h[1] = 0xEFCDAB89; c->h[2] = 0x98BADCFE; c->h[3] = 0x10325476; c->h[4] = 0xC3D2E1F0;
+    c->n = 0; c->total = 0;
+}
+void sha1_update(struct sha1 *c, const void *data, int len) {
+    const u8 *p = data;
+    c->total += (u32)len;
+    while (len > 0) {
+        if (c->n == 0 && len >= 64) { sha1_block(c->h, p); p += 64; len -= 64; continue; }
+        int k = 64 - (int)c->n; if (k > len) k = len;
+        mcpy(c->buf + c->n, p, k); c->n += (u32)k; p += k; len -= k;
+        if (c->n == 64) { sha1_block(c->h, c->buf); c->n = 0; }
+    }
+}
+void sha1_final(struct sha1 *c, u8 out[20]) {
+    u32 total = c->total;
+    u8 pad = 0x80, zero = 0, lenb[8];
+    sha1_update(c, &pad, 1);
+    while (c->n != 56) sha1_update(c, &zero, 1);
+    put_be32(lenb, total >> 29); put_be32(lenb + 4, total << 3);
+    sha1_update(c, lenb, 8);
+    for (int i = 0; i < 5; i++) put_be32(out + 4 * i, c->h[i]);
+}
+void sha1(const void *data, int len, u8 out[20]) { struct sha1 c; sha1_init(&c); sha1_update(&c, data, len); sha1_final(&c, out); }
+
+/* HMAC-SHA1, split so PBKDF2 can reuse the keyed start (2 blocks per round instead of 4) */
+static void hmac_sha1_start(const u8 *key, int klen, struct sha1 *in, struct sha1 *out) {
+    u8 k[64], pad[64];
+    mset(k, 0, 64);
+    if (klen > 64) sha1(key, klen, k); else mcpy(k, key, klen);
+    for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x36;
+    sha1_init(in); sha1_update(in, pad, 64);
+    for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x5c;
+    sha1_init(out); sha1_update(out, pad, 64);
+    wipe(k, 64); wipe(pad, 64);
+}
+static void hmac_sha1_end(const struct sha1 *in0, const struct sha1 *out0, const void *data, int len, u8 mac[20]) {
+    struct sha1 in = *in0, out = *out0; u8 ih[20];
+    sha1_update(&in, data, len); sha1_final(&in, ih);
+    sha1_update(&out, ih, 20); sha1_final(&out, mac);
+}
+void hmac_sha1(const u8 *key, int klen, const void *data, int len, u8 out[20]) {
+    struct sha1 in, o; hmac_sha1_start(key, klen, &in, &o); hmac_sha1_end(&in, &o, data, len, out);
+}
+/* PBKDF2 with HMAC-SHA1 (RFC 8018): WinZip AES turns a password into keys with it. */
+void pbkdf2_sha1(const u8 *pw, int pwlen, const u8 *salt, int slen, int iters, u8 *out, int outlen) {
+    struct sha1 in, o;
+    hmac_sha1_start(pw, pwlen, &in, &o);
+    u8 blk[68], u[20], t[20];
+    for (int b = 1, done = 0; done < outlen; b++) {
+        int sl = slen > 64 ? 64 : slen;
+        mcpy(blk, salt, sl); put_be32(blk + sl, (u32)b);
+        hmac_sha1_end(&in, &o, blk, sl + 4, u); mcpy(t, u, 20);
+        for (int i = 1; i < iters; i++) { hmac_sha1_end(&in, &o, u, 20, u); for (int j = 0; j < 20; j++) t[j] ^= u[j]; }
+        int k = outlen - done < 20 ? outlen - done : 20;
+        mcpy(out + done, t, k); done += k;
+    }
+    wipe(&in, sizeof in); wipe(&o, sizeof o); wipe(u, 20); wipe(t, 20);
+}
+
+/* =========================== AES with 128-, 192- or 256-bit keys (password ZIPs use 256) =========================== */
+void aes_init(struct aes *a, const u8 *key, int klen) {
+    int nk = klen / 4; a->nr = nk + 6;
+    int total = 16 * (a->nr + 1);
+    mcpy(a->rk, key, klen);
+    u8 rcon = 1;
+    for (int i = klen; i < total; i += 4) {
+        u8 t[4]; mcpy(t, a->rk + i - 4, 4);
+        if ((i / 4) % nk == 0) {
+            u8 x = t[0]; t[0] = SBOX[t[1]] ^ rcon; t[1] = SBOX[t[2]]; t[2] = SBOX[t[3]]; t[3] = SBOX[x];
+            rcon = xt(rcon);
+        } else if (nk > 6 && (i / 4) % nk == 4)
+            for (int j = 0; j < 4; j++) t[j] = SBOX[t[j]];
+        for (int j = 0; j < 4; j++) a->rk[i + j] = a->rk[i - klen + j] ^ t[j];
+    }
+}
+void aes_encrypt(const struct aes *a, const u8 in[16], u8 out[16]) {
+    u8 s[16], t[16];
+    for (int i = 0; i < 16; i++) s[i] = in[i] ^ a->rk[i];
+    for (int r = 1; r <= a->nr; r++) {
+        for (int i = 0; i < 16; i++) t[i] = SBOX[s[(i + 4 * (i & 3)) & 15]];
+        if (r < a->nr)
+            for (int c = 0; c < 4; c++) {
+                u8 *q = t + 4 * c, a0 = q[0], a1 = q[1], a2 = q[2], a3 = q[3], all = a0 ^ a1 ^ a2 ^ a3;
+                q[0] ^= all ^ xt(a0 ^ a1); q[1] ^= all ^ xt(a1 ^ a2); q[2] ^= all ^ xt(a2 ^ a3); q[3] ^= all ^ xt(a3 ^ a0);
+            }
+        for (int i = 0; i < 16; i++) s[i] = t[i] ^ a->rk[16 * r + i];
+    }
+    mcpy(out, s, 16);
 }
