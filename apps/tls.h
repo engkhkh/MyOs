@@ -8,7 +8,12 @@
 enum { SIG_NONE, SIG_RSA_SHA256, SIG_RSA_SHA384, SIG_RSA_SHA512, SIG_EC_SHA256, SIG_EC_SHA384, SIG_EC_SHA512 };
 enum { KEY_NONE, KEY_RSA, KEY_EC256, KEY_EC384 };
 struct x509 {
+    const uint8_t *der; int der_len;              /* the whole certificate (its fingerprint = SHA-256 of this) */
     const uint8_t *tbs; int tbs_len;              /* the signed part */
+    const uint8_t *serial; int serial_len;        /* serial number (INTEGER contents) */
+    const uint8_t *subject_tlv, *issuer_tlv; int subject_tlv_len, issuer_tlv_len;   /* names with their headers (OCSP hashes them) */
+    const uint8_t *spk; int spk_len;              /* the public key bits (OCSP hashes them) */
+    int ocsp_signing;                             /* extended key usage allows signing OCSP answers */
     int sig_alg; const uint8_t *sig; int sig_len;
     const uint8_t *issuer; int issuer_len;        /* raw DER names, compared byte for byte */
     const uint8_t *subject; int subject_len;
@@ -29,6 +34,19 @@ struct x509_store { int n; struct x509 c[MAX_ROOTS]; };
 /* Read a PEM bundle ("-----BEGIN CERTIFICATE-----" blocks). Decodes in place, so pem must
    stay in memory while the store is used. Returns the number of certificates read. */
 int x509_load_pem(struct x509_store *s, char *pem, int len);
+
+/* Revoked certificates, by SHA-256 fingerprint (C:\System\revoked.txt: one hex fingerprint a line).
+   Set x509_revoked before checking chains; 0 = no list. */
+#define MAX_REVOKED 256
+struct x509_revoked_list { int n; uint8_t fp[MAX_REVOKED][32]; };
+extern const struct x509_revoked_list *x509_revoked;
+int x509_load_revoked(struct x509_revoked_list *l, const char *text, int len);
+/* After a successful x509_verify_chain: the certificate that signed the leaf. */
+extern const struct x509 *x509_leaf_issuer;
+/* OCSP (RFC 6960): is this signed answer about leaf genuine and current, and what does it say? */
+enum { OCSP_GOOD, OCSP_REVOKED, OCSP_UNUSABLE };
+int x509_ocsp_check(const uint8_t *resp, int len, const struct x509 *leaf, const struct x509 *issuer,
+                    int date, int time, char *why, int whymax);
 
 /* Check a server's chain (leaf first) for host at the given time. 0 = trusted; else err says why. */
 int x509_verify_chain(const struct x509 *chain, int n, const struct x509_store *roots, const char *host,
@@ -60,6 +78,7 @@ struct tls {
     char err[200];                                /* why it failed, in plain words */
     char info[200];                               /* e.g. "TLS 1.3, AES-128-GCM, X25519" */
     char issued_to[64], issued_by[64];
+    int ocsp;                                     /* 1 = a signed, current OCSP answer said "good"; -1 = an answer we could not use */
     int cert_to_date;
 };
 /* Handshake with host. date/time: now in UTC (YYYYMMDD, HHMMSS). roots: trusted authorities.

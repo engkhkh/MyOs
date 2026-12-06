@@ -36,6 +36,10 @@ for i in range(ROUNDS * 5):
     bad += my_hash(L.sha384, d, 48) != hashlib.sha384(d).digest()
     bad += my_hash(L.sha512, d, 64) != hashlib.sha512(d).digest()
 check('SHA-256 / SHA-384 / SHA-512 match hashlib', bad == 0, bad)
+bad = 0
+for n in list(range(0, 130)) + [1000, 4096]:
+    d = rnd(n); bad += my_hash(L.sha1, d, 20) != hashlib.sha1(d).digest()
+check('SHA-1 (for OCSP) matches hashlib at every length up to 129', bad == 0, bad)
 
 bad = 0
 for i in range(ROUNDS):

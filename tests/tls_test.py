@@ -22,7 +22,7 @@ def free_port():
     """a port nothing else is listening on (a fixed number once hit another server mid-run)"""
     s = socket.socket(); s.bind(('127.0.0.1', 0)); n = s.getsockname()[1]; s.close(); return n
 
-def run(case, extra=(), host='myos.test', roots=None, date=today):
+def run(case, extra=(), host='myos.test', roots=None, date=today, env=None):
     port[0] = free_port()
     srv = subprocess.Popen(['openssl', 's_server', '-accept', str(port[0]), '-cert', '%s/%s.pem' % (W, case),
                             '-key', '%s/%s.key' % (W, case), '-www', '-quiet'] +
@@ -30,7 +30,8 @@ def run(case, extra=(), host='myos.test', roots=None, date=today):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.4)
     try:
-        r = subprocess.run([CLI, roots or W + '/root.pem', host, str(port[0]), date], capture_output=True, timeout=60)
+        r = subprocess.run([CLI, roots or W + '/root.pem', host, str(port[0]), date], capture_output=True, timeout=60,
+                           env=dict(os.environ, **(env or {})))
         return r.stdout.decode('utf-8', 'replace')
     finally:
         srv.kill(); srv.wait()
@@ -73,6 +74,26 @@ out = run('ec256', ['-groups', 'X448'])
 check('refused clearly: a server with neither X25519 nor P-256 (only X448)', out.startswith('ERR') and 'key exchange' in out, out)
 out = run('expired', ['-no_tls1_3'])
 check('TLS 1.2: an expired certificate is refused too', out.startswith('ERR') and 'expired' in out, out)
+
+# v3.5: revocation - OCSP answers stapled by the server, and MyOS's own list of revoked certificates
+for name, extra, want, label in (
+        ('good', [], 'not revoked', 'OCSP "good" stapled (TLS 1.3): connects, says "not revoked"'),
+        ('good_sha256id', ['-no_tls1_3'], 'not revoked', 'OCSP "good" stapled over TLS 1.2 (CertificateStatus), SHA-256 certificate ID'),
+        ('revoked', [], 'ERR', 'OCSP "revoked" stapled (TLS 1.3): refused'),
+        ('revoked', ['-no_tls1_3'], 'ERR', 'OCSP "revoked" stapled over TLS 1.2: refused'),
+        ('delegated_revoked', [], 'ERR', 'OCSP "revoked" from a responder the issuer appointed: refused'),
+        ('forged', [], 'OK', 'a "revoked" answer signed by a stranger is ignored (no false alarm)'),
+        ('stale', [], 'OK', 'an out-of-date "revoked" answer is ignored'),
+        ('unknown', [], 'OK', 'an "unknown" answer is ignored')):
+    out = run('ec256', ['-status_file', W + '/ocsp_%s.der' % name] + extra)
+    if want == 'ERR': ok = out.startswith('ERR') and 'revoked by the authority' in out
+    elif want == 'OK': ok = out.startswith('OK') and 'not revoked' not in out
+    else: ok = out.startswith('OK') and want in out
+    check(label, ok, out)
+out = run('ec256', env={'MYOS_REVOKED': W + '/revoked.txt'})
+check('a certificate on the revoked list (C:\\System\\revoked.txt) is refused', out.startswith('ERR') and 'list of revoked' in out, out)
+out = run('rsa', env={'MYOS_REVOKED': W + '/revoked.txt'})
+check('...and other certificates are not affected', out.startswith('OK'), out)
 
 # a man in the middle: the leaf of one case served with the key of another
 port[0] = free_port()

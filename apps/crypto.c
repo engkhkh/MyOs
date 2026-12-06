@@ -861,3 +861,38 @@ void tls12_prf(const u8 *secret, int slen, const char *label, const u8 *seed, in
     wipe(h, 32); wipe(a, 32); wipe(buf, sizeof buf);
 }
 
+
+/* =========================== SHA-1 (only for OCSP's certificate IDs) =========================== */
+void sha1(const void *data, int len, u8 out[20]) {
+    u32 h[5] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 };
+    const u8 *p = data;
+    u8 blk[64];
+    int total = len, done = 0, padded = 0;
+    while (!padded) {
+        int k = len - done;
+        if (k >= 64) { mcpy(blk, p + done, 64); done += 64; }
+        else {                                      /* the last block(s): 0x80, zeros, the bit length */
+            mset(blk, 0, 64);
+            if (k >= 0) { mcpy(blk, p + done, k); blk[k] = 0x80; done = len + 1; }
+            if (k < 56) {
+                u32 bits_hi = (u32)total >> 29, bits_lo = (u32)total << 3;
+                put_be32(blk + 56, bits_hi); put_be32(blk + 60, bits_lo);
+                padded = 1;
+            }
+        }
+        u32 w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 16; i++) w[i] = be32(blk + 4 * i);
+        for (int i = 16; i < 80; i++) w[i] = ROL(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        for (int i = 0; i < 80; i++) {
+            u32 f, kk;
+            if (i < 20) { f = (b & c) | (~b & d); kk = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; kk = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); kk = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; kk = 0xCA62C1D6; }
+            u32 t = ROL(a, 5) + f + e + kk + w[i];
+            e = d; d = c; c = ROL(b, 30); b = a; a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+    for (int i = 0; i < 5; i++) put_be32(out + 4 * i, h[i]);
+}

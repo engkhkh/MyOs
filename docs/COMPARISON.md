@@ -1,6 +1,6 @@
 # MyOS compared with Windows 11, macOS and Ubuntu Linux
 
-Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing added). "Yes" means the feature exists and works in
+Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks added). "Yes" means the feature exists and works in
 MyOS today; "Partly" means a simpler version exists; "No" means it is missing.
 The big three are mature systems built by large teams over decades; MyOS is a
 from-scratch learning OS, so the point of this table is to show what is
@@ -72,6 +72,6 @@ built into MyOS 2.7:
 
 - A scalable (vector) font, other scripts (Hebrew, Chinese...) and full Unicode bidi rules
 - Accessibility: magnifier, high contrast, keyboard-only navigation everywhere
-- Certificate revocation checks (OCSP / CRLite) and HTTP/2
+- HTTP/2, and revocation lookups for sites that don't staple OCSP (CRLite-style lists)
 - User accounts with file permissions (needs a file system with permissions)
 - 64-bit, several CPU cores, USB, NVMe, ACPI power management, Wi-Fi

@@ -612,7 +612,8 @@ def https_tests(vm):
     check('https', 'v3.2: a server with only TLS 1.2 works (ECDHE, AES-GCM / ChaCha20)', 'GET old.myos.test /page2.html port=8443' in log, log.splitlines()[-1:])
     vm.key('alt-f4'); time.sleep(0.5)
     for name, why, shot in (('expired', 'an expired certificate', '125_https_expired'), ('other', 'a certificate for another name', '126_https_wrongname'),
-                            ('untrusted', 'a certificate from an unknown authority', '127_https_untrusted')):
+                            ('untrusted', 'a certificate from an unknown authority', '127_https_untrusted'),
+                            ('revoked', 'v3.5: a revoked certificate (on C:\\System\\revoked.txt)', '129_https_revoked')):
         focus_terminal(vm)
         vm.cmd('web https://%s.myos.test/' % name, 6)
         log = open(HTTPS_LOG).read()
@@ -981,6 +982,10 @@ def add_test_root():
         subprocess.check_call([sys.executable, HERE + '/make_certs.py', W + '/certs'])
     open(OUT + '/roots.pem', 'w').write(open(MYOS + '/certs/roots.pem').read() + open(W + '/certs/root.pem').read())
     subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/roots.pem', '::/System/roots.pem'])
+    if not os.path.exists(W + '/certs/revoked_qemu.txt'):               # (certificates made before 3.5)
+        subprocess.check_call([sys.executable, HERE + '/make_certs.py', W + '/certs'])
+    open(OUT + '/revoked.txt', 'w').write(open(MYOS + '/certs/revoked.txt').read() + open(W + '/certs/revoked_qemu.txt').read())
+    subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/revoked.txt', '::/System/revoked.txt'])
 
 if __name__ == '__main__':
     if os.path.exists(OUT): shutil.rmtree(OUT)

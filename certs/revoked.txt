@@ -1,0 +1,7 @@
+# MyOS: certificates that must never be trusted again, even though they are
+# signed correctly - for example after a site's private key was stolen.
+# One SHA-256 fingerprint of the whole certificate per line (64 hex digits;
+# spaces or colons between the bytes are fine). Lines starting with # are notes.
+#
+# MyOS also asks every https site for a stapled OCSP answer (a short, signed
+# "this certificate is still good" from its issuer) and refuses a "revoked" one.

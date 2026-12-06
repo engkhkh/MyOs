@@ -1,5 +1,6 @@
 /* x509.c - reading certificates (DER / PEM) and checking a server's certificate chain:
- * signatures up to a trusted root, dates, the CA flag and the host name. RFC 5280. */
+ * signatures up to a trusted root, dates, the CA flag and the host name (RFC 5280);
+ * revocation: a local list of revoked fingerprints, and OCSP answers (RFC 6960). */
 #include "tls.h"
 #include "crypto.h"
 
@@ -46,6 +47,11 @@ static const u8 OID_SAN[] = { 0x55,0x1D,0x11 };
 static const u8 OID_BASIC[] = { 0x55,0x1D,0x13 };
 static const u8 OID_CN[] = { 0x55,0x04,0x03 };
 static const u8 OID_ORG[] = { 0x55,0x04,0x0A };
+static const u8 OID_EKU[] = { 0x55,0x1D,0x25 };
+static const u8 OID_OCSP_SIGN[] = { 0x2B,0x06,0x01,0x05,0x05,0x07,0x03,0x09 };
+static const u8 OID_OCSP_BASIC[] = { 0x2B,0x06,0x01,0x05,0x05,0x07,0x30,0x01,0x01 };
+static const u8 OID_SHA1[] = { 0x2B,0x0E,0x03,0x02,0x1A };
+static const u8 OID_SHA256[] = { 0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01 };
 #define IS(oid, v, n) ((n) == (int)sizeof(oid) && meq(oid, v, n))
 
 static int sig_alg_of(const u8 *seq, int len) {
@@ -88,6 +94,7 @@ int x509_parse(const u8 *der, int len, struct x509 *c) {
     struct der top = der_in(der, len), cert, tbs; const u8 *v, *tbsv; int l, tbsl, tag;
     for (int i = 0; i < (int)sizeof *c; i++) ((u8 *)c)[i] = 0;
     if (!der_want(&top, 0x30, &v, &l)) return -1;
+    c->der = der; c->der_len = top.pos;
     cert = der_in(v, l);
     int tstart = cert.pos;
     if (!der_want(&cert, 0x30, &tbsv, &tbsl)) return -1;
@@ -100,16 +107,22 @@ int x509_parse(const u8 *der, int len, struct x509 *c) {
     tbs = der_in(tbsv, tbsl);
     if (!der_next(&tbs, &tag, &v, &l)) return -1;
     if (tag == 0xA0 && !der_next(&tbs, &tag, &v, &l)) return -1;   /* [0] version, then the serial number */
+    if (tag == 0x02) { c->serial = v; c->serial_len = l; }
     if (!der_want(&tbs, 0x30, &v, &l)) return -1;            /* signature algorithm (again) */
+    int np = tbs.pos;
     if (!der_want(&tbs, 0x30, &c->issuer, &c->issuer_len)) return -1;
+    c->issuer_tlv = tbsv + np; c->issuer_tlv_len = tbs.pos - np;
     if (!der_want(&tbs, 0x30, &v, &l)) return -1;            /* validity */
     { struct der t = der_in(v, l); const u8 *tv; int tl, tt;
       if (!der_next(&t, &tt, &tv, &tl) || !read_time(tt, tv, tl, &c->from_date, &c->from_time)) return -1;
       if (!der_next(&t, &tt, &tv, &tl) || !read_time(tt, tv, tl, &c->to_date, &c->to_time)) return -1; }
+    np = tbs.pos;
     if (!der_want(&tbs, 0x30, &c->subject, &c->subject_len)) return -1;
+    c->subject_tlv = tbsv + np; c->subject_tlv_len = tbs.pos - np;
     if (!der_want(&tbs, 0x30, &v, &l)) return -1;            /* subjectPublicKeyInfo */
     { struct der k = der_in(v, l); const u8 *alg, *o, *bits; int al, ol, bl;
       if (!der_want(&k, 0x30, &alg, &al) || !der_want(&k, 0x03, &bits, &bl) || bl < 2) return -1;
+      c->spk = bits + 1; c->spk_len = bl - 1;
       struct der a = der_in(alg, al);
       if (!der_want(&a, 0x06, &o, &ol)) return -1;
       if (IS(OID_RSA, o, ol)) {
@@ -138,6 +151,10 @@ int x509_parse(const u8 *der, int len, struct x509 *c) {
             if (t2 != 0x04) continue;
             struct der inner = der_in(val, vl); const u8 *iv; int il;
             if (IS(OID_SAN, o, ol) && der_want(&inner, 0x30, &iv, &il)) { c->san = iv; c->san_len = il; }
+            if (IS(OID_EKU, o, ol) && der_want(&inner, 0x30, &iv, &il)) {
+                struct der u = der_in(iv, il); const u8 *uo; int ul;
+                while (der_want(&u, 0x06, &uo, &ul)) if (IS(OID_OCSP_SIGN, uo, ul)) c->ocsp_signing = 1;
+            }
             if (IS(OID_BASIC, o, ol) && der_want(&inner, 0x30, &iv, &il)) {
                 struct der b = der_in(iv, il); const u8 *bv; int bvl, bt;
                 if (der_next(&b, &bt, &bv, &bvl) && bt == 0x01 && bvl == 1 && bv[0]) c->is_ca = 1;
@@ -245,10 +262,45 @@ static int in_time(const struct x509 *c, int date, int time) {
     if (date > c->to_date || (date == c->to_date && time > c->to_time)) return 1;
     return 0;
 }
+const struct x509_revoked_list *x509_revoked;
+const struct x509 *x509_leaf_issuer;
+static int hexv(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+int x509_load_revoked(struct x509_revoked_list *l, const char *t, int len) {
+    l->n = 0;
+    for (int i = 0; i < len && l->n < MAX_REVOKED; ) {
+        int e = i; while (e < len && t[e] != '\n') e++;
+        if (t[i] != '#') {                                   /* a line of 64 hex digits (spaces and colons allowed) */
+            u8 fp[32]; int nib = 0, ok = 1;
+            for (int k = i; k < e && ok; k++) {
+                int v = hexv(t[k]);
+                if (v < 0) { if (t[k] != ' ' && t[k] != ':' && t[k] != '\r' && t[k] != '\t') ok = 0; continue; }
+                if (nib >= 64) { ok = 0; break; }
+                if (nib & 1) fp[nib / 2] |= (u8)v; else fp[nib / 2] = (u8)(v << 4);
+                nib++;
+            }
+            if (ok && nib == 64) { for (int k = 0; k < 32; k++) l->fp[l->n][k] = fp[k]; l->n++; }
+        }
+        i = e + 1;
+    }
+    return l->n;
+}
+static int is_revoked(const struct x509 *c) {
+    if (!x509_revoked || !c->der) return 0;
+    u8 h[32]; sha256(c->der, c->der_len, h);
+    for (int i = 0; i < x509_revoked->n; i++) if (meq(h, x509_revoked->fp[i], 32)) return 1;
+    return 0;
+}
 int x509_verify_chain(const struct x509 *chain, int n, const struct x509_store *roots, const char *host,
                       int date, int time, char *err, int errmax) {
     char d[12];
     err[0] = 0;
+    x509_leaf_issuer = 0;
+    for (int i = 0; i < n; i++)
+        if (is_revoked(&chain[i])) {
+            scpy(err, i ? "A certificate in the site's chain has been revoked" : "The site's certificate has been revoked", errmax);
+            scat(err, " - it is on MyOS's list of revoked certificates (C:\\System\\revoked.txt).", errmax);
+            return -1;
+        }
     if (n < 1) { scpy(err, "The site sent no certificate.", errmax); return -1; }
     const struct x509 *cur = &chain[0];
     if (!x509_name_ok(cur, host)) {
@@ -273,7 +325,11 @@ int x509_verify_chain(const struct x509 *chain, int n, const struct x509_store *
             const struct x509 *root = &roots->c[r];
             if (!same_name(cur->issuer, cur->issuer_len, root->subject, root->subject_len)) continue;
             saw_root = 1;
-            if (x509_signed_by(cur, root)) return 0;
+            if (x509_signed_by(cur, root)) {
+                if (is_revoked(root)) { scpy(err, "The authority behind this site's certificate has been revoked (C:\\System\\revoked.txt).", errmax); return -1; }
+                if (!depth) x509_leaf_issuer = root;
+                return 0;
+            }
         }
         /* a root sent by the server itself, which we trust too */
         for (int r = 0; r < roots->n; r++)
@@ -297,8 +353,120 @@ int x509_verify_chain(const struct x509 *chain, int n, const struct x509_store *
                                                : "A signature in the site's certificate chain is wrong.", errmax);
             return -1;
         }
+        if (!depth) x509_leaf_issuer = up;
         cur = up;
     }
     scpy(err, "The site's certificate chain is too long.", errmax);
     return -1;
+}
+
+/* ---- OCSP: a signed "is this certificate still good?" answer from its issuer (RFC 6960) ---- */
+static int before(int d1, int t1, int d2, int t2) { return d1 < d2 || (d1 == d2 && t1 < t2); }
+static void add_days(int *date, int days) {                 /* small steps, for slack around "now" */
+    static const int md[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int y = *date / 10000, m = *date / 100 % 100, dd = *date % 100;
+    while (days > 0) { int lim = md[m - 1] + (m == 2 && y % 4 == 0); if (++dd > lim) { dd = 1; if (++m > 12) { m = 1; y++; } } days--; }
+    while (days < 0) { if (--dd < 1) { if (--m < 1) { m = 12; y--; } dd = md[m - 1] + (m == 2 && y % 4 == 0); } days++; }
+    *date = y * 10000 + m * 100 + dd;
+}
+int x509_ocsp_check(const u8 *resp, int rlen, const struct x509 *leaf, const struct x509 *issuer,
+                    int date, int time, char *why, int whymax) {
+    static struct x509 rc;                                  /* a responder certificate sent along */
+    struct der d = der_in(resp, rlen), r, b, rd; const u8 *v, *bv, *rdv; int l, bl, rdl, tag;
+    why[0] = 0;
+    if (!leaf || !issuer) { scpy(why, "no issuer", whymax); return OCSP_UNUSABLE; }
+    if (!der_want(&d, 0x30, &v, &l)) goto broken;
+    r = der_in(v, l);
+    if (!der_want(&r, 0x0A, &v, &l) || l != 1) goto broken;
+    if (v[0] != 0) { scpy(why, "the responder reported an error", whymax); return OCSP_UNUSABLE; }
+    if (!der_want(&r, 0xA0, &v, &l)) goto broken;
+    { struct der rb = der_in(v, l), rbs; const u8 *q, *o; int ql, ol;
+      if (!der_want(&rb, 0x30, &q, &ql)) goto broken;
+      rbs = der_in(q, ql);
+      if (!der_want(&rbs, 0x06, &o, &ol) || !IS(OID_OCSP_BASIC, o, ol)) goto broken;
+      if (!der_want(&rbs, 0x04, &bv, &bl)) goto broken; }
+    /* BasicOCSPResponse: tbsResponseData, signatureAlgorithm, signature, [0] certs */
+    { struct der bb = der_in(bv, bl); if (!der_want(&bb, 0x30, &v, &l)) goto broken; b = der_in(v, l); }
+    int ts = b.pos;
+    if (!der_want(&b, 0x30, &rdv, &rdl)) goto broken;
+    struct x509 f;                                          /* the signed part, checked like a certificate's */
+    for (int i = 0; i < (int)sizeof f; i++) ((u8 *)&f)[i] = 0;
+    f.tbs = b.p + ts; f.tbs_len = b.pos - ts;
+    if (!der_want(&b, 0x30, &v, &l)) goto broken;
+    f.sig_alg = sig_alg_of(v, l);
+    if (!der_want(&b, 0x03, &v, &l) || l < 1) goto broken;
+    f.sig = v + 1; f.sig_len = l - 1;
+    int have_rc = 0;
+    if (der_next(&b, &tag, &v, &l) && tag == 0xA0) {
+        struct der cs = der_in(v, l), cl; const u8 *q, *c1; int ql, c1l;
+        if (der_want(&cs, 0x30, &q, &ql)) {
+            cl = der_in(q, ql);
+            int start = cl.pos;
+            if (der_want(&cl, 0x30, &c1, &c1l) && x509_parse(q + start, cl.pos - start, &rc) == 0) have_rc = 1;
+        }
+    }
+    /* ResponseData: [0] version, responderID, producedAt, responses */
+    rd = der_in(rdv, rdl);
+    if (!der_next(&rd, &tag, &v, &l)) goto broken;
+    if (tag == 0xA0 && !der_next(&rd, &tag, &v, &l)) goto broken;
+    const struct x509 *signer = 0;
+    u8 h[32];
+    if (tag == 0xA2) {                                      /* byKey: SHA-1 of the signer's key */
+        struct der k = der_in(v, l); const u8 *kh; int khl;
+        if (!der_want(&k, 0x04, &kh, &khl) || khl != 20) goto broken;
+        sha1(issuer->spk, issuer->spk_len, h);
+        if (meq(h, kh, 20)) signer = issuer;
+        else if (have_rc) { sha1(rc.spk, rc.spk_len, h); if (meq(h, kh, 20)) signer = &rc; }
+    } else if (tag == 0xA1) {                               /* byName */
+        if (l == issuer->subject_tlv_len && meq(v, issuer->subject_tlv, l)) signer = issuer;
+        else if (have_rc && l == rc.subject_tlv_len && meq(v, rc.subject_tlv, l)) signer = &rc;
+    } else goto broken;
+    if (!signer) { scpy(why, "signed by someone else", whymax); return OCSP_UNUSABLE; }
+    if (signer == &rc) {                                    /* a responder the issuer appointed for this job */
+        if (!x509_signed_by(&rc, issuer) || !rc.ocsp_signing || in_time(&rc, date, time)) { scpy(why, "the responder is not authorised", whymax); return OCSP_UNUSABLE; }
+    }
+    if (!x509_signed_by(&f, signer)) { scpy(why, "its signature is wrong", whymax); return OCSP_UNUSABLE; }
+    if (!der_next(&rd, &tag, &v, &l) || tag != 0x18) goto broken;   /* producedAt */
+    if (!der_want(&rd, 0x30, &v, &l)) goto broken;
+    struct der list = der_in(v, l); const u8 *sr; int srl;
+    while (der_want(&list, 0x30, &sr, &srl)) {
+        struct der s1 = der_in(sr, srl), id; const u8 *cid, *alg, *o, *nh, *kh, *ser; int cidl, algl, ol, nhl, khl, serl;
+        if (!der_want(&s1, 0x30, &cid, &cidl)) goto broken;
+        id = der_in(cid, cidl);
+        if (!der_want(&id, 0x30, &alg, &algl)) goto broken;
+        { struct der a = der_in(alg, algl); if (!der_want(&a, 0x06, &o, &ol)) goto broken; }
+        if (!der_want(&id, 0x04, &nh, &nhl) || !der_want(&id, 0x04, &kh, &khl) || !der_want(&id, 0x02, &ser, &serl)) goto broken;
+        u8 hn[32], hk[32]; int hl;
+        if (IS(OID_SHA1, o, ol)) { sha1(leaf->issuer_tlv, leaf->issuer_tlv_len, hn); sha1(issuer->spk, issuer->spk_len, hk); hl = 20; }
+        else if (IS(OID_SHA256, o, ol)) { sha256(leaf->issuer_tlv, leaf->issuer_tlv_len, hn); sha256(issuer->spk, issuer->spk_len, hk); hl = 32; }
+        else continue;
+        if (nhl != hl || khl != hl || !meq(nh, hn, hl) || !meq(kh, hk, hl) || serl != leaf->serial_len || !meq(ser, leaf->serial, serl)) continue;
+        /* this answer is about our certificate */
+        int st; const u8 *sv; int svl;
+        if (!der_next(&s1, &st, &sv, &svl)) goto broken;
+        int td, tt, nd = 0, nt = 0;
+        if (!der_next(&s1, &tag, &v, &l) || !read_time(tag, v, l, &td, &tt)) goto broken;
+        if (der_next(&s1, &tag, &v, &l) && tag == 0xA0) {
+            struct der nu = der_in(v, l); const u8 *nv; int nl, ntag;
+            if (!der_next(&nu, &ntag, &nv, &nl) || !read_time(ntag, nv, nl, &nd, &nt)) goto broken;
+        }
+        int soon = date; add_days(&soon, 1);                 /* a day of slack for clocks */
+        if (before(soon, time, td, tt)) { scpy(why, "it is dated in the future", whymax); return OCSP_UNUSABLE; }
+        if (nd) { if (before(nd, nt, date, time)) { scpy(why, "it is out of date", whymax); return OCSP_UNUSABLE; } }
+        else { int old = date; add_days(&old, -7); if (before(td, tt, old, time)) { scpy(why, "it is out of date", whymax); return OCSP_UNUSABLE; } }
+        if (st == 0x80) return OCSP_GOOD;
+        if (st == 0xA1) {
+            struct der ri = der_in(sv, svl); const u8 *rv; int rl, rt, rdate, rtime;
+            scpy(why, "revoked", whymax);
+            if (der_next(&ri, &rt, &rv, &rl) && read_time(rt, rv, rl, &rdate, &rtime)) { char dt[12]; date_text(rdate, dt); scat(why, " on ", whymax); scat(why, dt, whymax); }
+            return OCSP_REVOKED;
+        }
+        scpy(why, "the responder does not know the certificate", whymax);
+        return OCSP_UNUSABLE;
+    }
+    scpy(why, "it is about another certificate", whymax);
+    return OCSP_UNUSABLE;
+broken:
+    scpy(why, "it could not be read", whymax);
+    return OCSP_UNUSABLE;
 }

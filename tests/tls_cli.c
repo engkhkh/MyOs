@@ -15,13 +15,18 @@ static int sock_send(void *c, const void *d, int n) { int k = send(*(int *)c, d,
 static int sock_recv(void *c, void *b, int n) { int k = recv(*(int *)c, b, n, MSG_DONTWAIT); if (k == 0) return -1; if (k < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1; return k; }
 static int waits;
 static int sock_wait(void *c) { (void)c; usleep(2000); return ++waits > 5000 ? -1 : 0; }
-static void rnd(void *c, uint8_t *o, int n) { (void)c; FILE *f = fopen("/dev/urandom", "rb"); fread(o, 1, n, f); fclose(f); }
+static void rnd(void *c, uint8_t *o, int n) { (void)c; FILE *f = fopen("/dev/urandom", "rb"); if (fread(o, 1, n, f) != (size_t)n) exit(3); fclose(f); }
 static struct x509_store roots; static struct tls t;
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-    char *pem = malloc(n + 1); fread(pem, 1, n, f); fclose(f);
+    char *pem = malloc(n + 1); n = (long)fread(pem, 1, n, f); fclose(f);
     int nr = x509_load_pem(&roots, pem, n);
+    static struct x509_revoked_list rl;                    /* MYOS_REVOKED=<file>: a revoked-fingerprints list */
+    if (getenv("MYOS_REVOKED")) {
+        FILE *g = fopen(getenv("MYOS_REVOKED"), "rb"); static char tx[65536]; int m = (int)fread(tx, 1, sizeof tx, g); fclose(g);
+        x509_load_revoked(&rl, tx, m); x509_revoked = &rl;
+    }
     fprintf(stderr, "roots: %d\n", nr);
     int s = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(atoi(argv[3])) };

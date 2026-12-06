@@ -71,7 +71,7 @@ run: myos.bin disk.img
 	qemu-system-i386 -kernel myos.bin -m 256 -audiodev pa,id=snd0 -device sb16,audiodev=snd0 -machine pcspk-audiodev=snd0 -netdev user,id=n0 -device e1000,netdev=n0 -drive file=disk.img,format=raw,index=0,media=disk
 
 # 64 MB sample hard disk with a FAT32 partition (needs dosfstools, fdisk, mtools)
-disk.img: $(APPS) mkdisk.sh mkmedia.py certs/roots.pem media/Valley.jpg media/Coast.jpg media/Rainbow.gif
+disk.img: $(APPS) mkdisk.sh mkmedia.py certs/roots.pem certs/revoked.txt media/Valley.jpg media/Coast.jpg media/Rainbow.gif
 	./mkdisk.sh
 
 clean:

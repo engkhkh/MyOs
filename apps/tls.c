@@ -267,6 +267,7 @@ static int build_ch(u8 *ch, const char *host, int group, const u8 *cookie, int c
                    0x04,0x01, 0x05,0x01, 0x06,0x01,                     /* signature_algorithms */
         0x00,0x2b, 0x00,0x05, 0x04, 0x03,0x04, 0x03,0x03,               /* supported_versions: 1.3, 1.2 */
         0x00,0x17, 0x00,0x00,                                           /* extended_master_secret (1.2) */
+        0x00,0x05, 0x00,0x05, 0x01, 0x00,0x00, 0x00,0x00,               /* status_request: staple an OCSP answer, please */
         0xff,0x01, 0x00,0x01, 0x00,                                     /* renegotiation_info (1.2) */
         0x00,0x10, 0x00,0x0b, 0x00,0x09, 0x08,'h','t','t','p','/','1','.','1' };   /* ALPN */
     mcpy(ch + n, fixed, sizeof fixed); n += sizeof fixed;
@@ -286,6 +287,20 @@ static int new_p256_key(struct tls *t) {
     }
     return 0;
 }
+/* an OCSP answer the server stapled: "revoked" stops the connection; an answer we can't use is ignored
+   (like browsers: no answer at all is the most common case) */
+static int ocsp_staple(struct tls *t, const u8 *der, int len, int date, int time) {
+    char why[80];
+    int r = x509_ocsp_check(der, len, &chain[0], x509_leaf_issuer, date, time, why, sizeof why);
+    if (r == OCSP_REVOKED) {
+        char m[200];
+        scpy(m, "The site's certificate was revoked by the authority that issued it (", 200);
+        scat(m, why, 200); scat(m, "). Someone may be using a stolen or mistaken certificate.", 200);
+        return fail(t, m);
+    }
+    t->ocsp = r == OCSP_GOOD ? 1 : -1;
+    return 0;
+}
 /* the server's certificate list: TLS 1.3 has extensions after each certificate, 1.2 doesn't */
 static int read_certs(struct tls *t, u8 *m, int ml, const char *host, const struct x509_store *roots, int date, int time) {
     static u8 certs[TLS_HS_MAX];                     /* kept: the parsed certificates point into it */
@@ -297,15 +312,27 @@ static int read_certs(struct tls *t, u8 *m, int ml, const char *host, const stru
     if (q + listl > qe) return fail(t, "The server's certificate message was broken.");
     qe = q + listl;
     nchain = 0;
+    const u8 *staple = 0; int staple_len = 0;
     while (q + 3 <= qe && nchain < 8) {
         int dl = get24(q); q += 3;
         if (q + dl > qe) break;
         if (x509_parse(q, dl, &chain[nchain]) != 0) return fail(t, "The server's certificate could not be read.");
         nchain++;
         q += dl;
-        if (t->version == 0x0304) { if (q + 2 > qe) break; q += 2 + get16(q); }
+        if (t->version == 0x0304) {                          /* per-certificate extensions: the leaf's may hold an OCSP answer */
+            if (q + 2 > qe) break;
+            int el = get16(q); const u8 *e = q + 2, *ee = q + 2 + el;
+            if (ee > qe) break;
+            while (nchain == 1 && e + 4 <= ee) {
+                int et = get16(e), elen = get16(e + 2);
+                if (et == 5 && elen >= 4 && e[4] == 1 && 4 + 4 + get24(e + 5) <= 4 + elen) { staple = e + 8; staple_len = get24(e + 5); }
+                e += 4 + elen;
+            }
+            q = (u8 *)ee;
+        }
     }
     if (x509_verify_chain(chain, nchain, roots, host, date, time, t->err, sizeof t->err) != 0) { t->closed = 1; return -1; }
+    if (staple && ocsp_staple(t, staple, staple_len, date, time) != 0) return -1;
     scpy(t->issued_to, chain[0].cn[0] ? chain[0].cn : host, sizeof t->issued_to);
     scpy(t->issued_by, chain[0].org, sizeof t->issued_by);
     t->cert_to_date = chain[0].to_date;
@@ -315,6 +342,7 @@ static void set_info(struct tls *t, int group) {
     scpy(t->info, t->version == 0x0304 ? "TLS 1.3, " : "TLS 1.2, ", sizeof t->info);
     scat(t->info, t->aes ? "AES-128-GCM" : "ChaCha20-Poly1305", sizeof t->info);
     scat(t->info, group == 0x1d ? ", X25519" : ", P-256", sizeof t->info);
+    if (t->ocsp == 1) scat(t->info, ", not revoked (OCSP)", sizeof t->info);
 }
 
 /* ---------- the rest of a TLS 1.3 handshake, after ServerHello ---------- */
@@ -406,7 +434,9 @@ static int finish12(struct tls *t, int ems, const char *host, const struct x509_
         if (mt == 11) {
             if (read_certs(t, m, ml, host, roots, date, time) != 0) return -1;
             got_cert = 1;
-        } else if (mt == 22) { /* CertificateStatus (OCSP): not used */ }
+        } else if (mt == 22) {                                   /* CertificateStatus: the stapled OCSP answer */
+            if (got_cert && ml >= 4 && m[0] == 1 && 4 + get24(m + 1) <= ml && ocsp_staple(t, m + 4, get24(m + 1), date, time) != 0) return -1;
+        }
         else if (mt == 12) {                                     /* ServerKeyExchange: the server's half, signed */
             if (!got_cert || ml < 4 || m[0] != 3) return fail(t, "The server's key exchange was broken.");
             group = get16(m + 1);
@@ -492,12 +522,13 @@ int tls_connect(struct tls *t, const struct tls_io *io, const char *host, const 
     t->ready = t->closed = 0; t->rec_len = t->plain_pos = t->plain_len = t->hs_len = 0;
     t->cseq = t->sseq = 0;
     t->err[0] = t->info[0] = t->issued_to[0] = t->issued_by[0] = 0;
+    t->ocsp = 0;
     sha256_init(&transcript);
     int hlen = slen_(host);
     if (hlen < 1 || hlen > 200) return fail(t, "Bad site name.");
 
     /* 1. ClientHello, with an X25519 key */
-    static u8 ch[700];
+    static u8 ch[1024];
     t->io.random(t->io.ctx, cl_random, 32);
     t->io.random(t->io.ctx, sid, 32);
     t->io.random(t->io.ctx, x_priv, 32);

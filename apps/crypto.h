@@ -20,6 +20,7 @@ void sha512_final(struct sha512 *c, uint8_t *out);      /* 64 bytes, or 48 for S
 void sha384(const void *data, int len, uint8_t out[48]);
 void sha512(const void *data, int len, uint8_t out[64]);
 
+void sha1(const void *data, int len, uint8_t out[20]);   /* only for OCSP certificate IDs */
 /* hash by id: 1 = SHA-256, 2 = SHA-384, 3 = SHA-512. Returns the length or 0. */
 int  hash_any(int id, const void *data, int len, uint8_t *out);
 

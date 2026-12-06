@@ -32,6 +32,7 @@ mcopy -i "$IMG" "$T/media/Pictures/"*.bmp "$T/media/Pictures/"*.png media/*.jpg 
 mmd -i "$IMG" ::/Apps
 mmd -i "$IMG" ::/System
 mcopy -i "$IMG" certs/roots.pem ::/System/                  # the authorities https trusts (Mozilla's list)
+mcopy -i "$IMG" certs/revoked.txt ::/System/                # certificates never to trust again
 for f in apps/*.elf; do mcopy -i "$IMG" "$f" ::/Apps/; done
 rm -rf "$T"
 echo "disk.img ready"

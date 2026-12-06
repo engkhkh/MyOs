@@ -1,6 +1,6 @@
 # MyOS — a Windows-style OS built from scratch
 
-Version 3.4 (stage 34: photo editing). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
+Version 3.5 (stage 35: certificate revocation checks). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
 desktop (1024x768, mouse, draggable windows, taskbar, Start menu), a FAT32 drive C:,
 and real programs: they are loaded from disk, run in user mode (ring 3) in their own
 protected memory, and share the CPU through preemptive multitasking.
@@ -152,7 +152,13 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   fix, and a check that a 1.3 server can't be pushed down to 1.2), and **P-256** key
   exchange for servers without X25519 (in TLS 1.3 via a HelloRetryRequest). Older
   versions (TLS 1.1 and before), RSA key exchange and CBC ciphers are refused on purpose:
-  they are no longer safe. Limits: no certificate revocation checks; no HTTP/2. `tests/crypto_test.py` compares the crypto with OpenSSL,
+  they are no longer safe. **3.5** checks **revocation**: MyOS asks each server to
+  staple an OCSP answer (a short "still good" signed by the certificate's issuer, or by
+  a responder it appointed) and refuses the site if that answer says "revoked"; a
+  current "good" answer shows as "not revoked (OCSP)" in the status bar. Certificates
+  listed by SHA-256 fingerprint in `C:\System\revoked.txt` are never trusted. Answers
+  that are forged, out of date or "unknown" are ignored rather than trusted. Limits:
+  sites that don't staple are not looked up separately (like Chrome); no HTTP/2. `tests/crypto_test.py` compares the crypto with OpenSSL,
   `tests/tls_test.py` runs the client against OpenSSL's server (good and bad certificates)
 - **Solitaire** (Start > Solitaire, or `solitaire`): classic Klondike. Drag cards with the
   mouse, click the deck to turn cards, double-click a card to send it up to the Aces.
@@ -344,5 +350,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 32. ✅ TLS 1.2 and P-256 key exchange for older servers
 33. ✅ Photos app (apps/photos.c)
 34. ✅ Photo editing: crop, turn, flip, light and colour, Save a copy (PNG)
-35. Certificate revocation checks
-36. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+35. ✅ Certificate revocation: OCSP stapling (TLS 1.2 and 1.3) and C:\System\revoked.txt
+36. A GitHub Release with the ready-to-run zip
+37. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

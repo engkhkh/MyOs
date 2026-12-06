@@ -58,4 +58,34 @@ leaf('expired', ec.generate_private_key(ec.SECP256R1()), root, root_k, [],
      start=datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc), end=datetime.datetime(2020, 12, 31, tzinfo=datetime.timezone.utc))
 leaf('wronghost', ec.generate_private_key(ec.SECP256R1()), root, root_k, [], dns=('other.test',))
 leaf('untrusted', ec.generate_private_key(ec.SECP256R1()), other, other_k, [other])
+# OCSP answers about the ec256 leaf (issued straight by the root), for s_server -status_file
+from cryptography.x509 import ocsp, load_pem_x509_certificate
+from cryptography.x509.oid import ExtendedKeyUsageOID
+leaf_ec = load_pem_x509_certificate(open(out + '/ec256.pem', 'rb').read())
+def answer(name, status, signer_cert, signer_key, this=None, nxt=None, certs=None, h=hashes.SHA1()):
+    b = ocsp.OCSPResponseBuilder().add_response(
+        cert=leaf_ec, issuer=root, algorithm=h, cert_status=status,
+        this_update=this or now - datetime.timedelta(hours=1), next_update=nxt or now + datetime.timedelta(days=3),
+        revocation_time=now - datetime.timedelta(days=2) if status == ocsp.OCSPCertStatus.REVOKED else None,
+        revocation_reason=None).responder_id(ocsp.OCSPResponderEncoding.HASH, signer_cert)
+    if certs: b = b.certificates(certs)
+    open('%s/ocsp_%s.der' % (out, name), 'wb').write(b.sign(signer_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER))
+answer('good', ocsp.OCSPCertStatus.GOOD, root, root_k)
+answer('good_sha256id', ocsp.OCSPCertStatus.GOOD, root, root_k, h=hashes.SHA256())
+answer('revoked', ocsp.OCSPCertStatus.REVOKED, root, root_k)
+answer('unknown', ocsp.OCSPCertStatus.UNKNOWN, root, root_k)
+answer('stale', ocsp.OCSPCertStatus.REVOKED, root, root_k, this=now - datetime.timedelta(days=20), nxt=now - datetime.timedelta(days=10))
+answer('forged', ocsp.OCSPCertStatus.REVOKED, other, other_k)            # "revoked", but signed by a stranger: ignored
+resp_k = ec.generate_private_key(ec.SECP256R1())
+resp = (x509.CertificateBuilder().subject_name(name('MyOS Test OCSP responder')).issuer_name(root.subject)
+        .public_key(resp_k.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=30))
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.OCSP_SIGNING]), critical=False).sign(root_k, hashes.SHA256()))
+answer('delegated_revoked', ocsp.OCSPCertStatus.REVOKED, resp, resp_k, certs=[resp])
+import hashlib
+open(out + '/revoked.txt', 'w').write('# test: the ec256 leaf is revoked\n' + hashlib.sha256(leaf_ec.public_bytes(serialization.Encoding.DER)).hexdigest() + '\n')
+# a separate leaf for the QEMU test of the revoked list
+leaf('revokedleaf', ec.generate_private_key(ec.SECP256R1()), root, root_k, [])
+rl = load_pem_x509_certificate(open(out + '/revokedleaf.pem', 'rb').read())
+open(out + '/revoked_qemu.txt', 'w').write('# MyOS test disk: revoked.myos.test\n' + ':'.join('%02X' % b for b in hashlib.sha256(rl.public_bytes(serialization.Encoding.DER)).digest()) + '\n')
 print('certificates in', out)

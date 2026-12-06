@@ -8,6 +8,7 @@ The certificate depends on the name the browser asks for (SNI):
   expired.myos.test          expired in 2020
   other.myos.test            a certificate for other.test
   untrusted.myos.test        from an authority MyOS doesn't trust
+  revoked.myos.test          a good certificate that the test disk lists as revoked
   port 8443: any name, only TLS 1.2 (ECDSA P-256 certificate) - an older server
 Each request is logged as "GET <host> <path>"; failed handshakes as "TLS-FAIL <host> <reason>"."""
 import http.server, os, ssl, sys, threading
@@ -25,7 +26,7 @@ def ctx_for(case, tls12=False):
     c.load_cert_chain('%s/%s.pem' % (certs, case), '%s/%s.key' % (certs, case))   # sends the chain too
     return c
 cases = {'myos.test': 'rsa', 'www.myos.test': 'rsa', 'ec.myos.test': 'ec256', 'expired.myos.test': 'expired',
-         'other.myos.test': 'wronghost', 'untrusted.myos.test': 'untrusted'}
+         'other.myos.test': 'wronghost', 'untrusted.myos.test': 'untrusted', 'revoked.myos.test': 'revokedleaf'}
 ctxs = {name: ctx_for(case) for name, case in cases.items()}
 main = ctx_for('rsa')
 old = ctx_for('ec256', tls12=True)

@@ -508,6 +508,10 @@ static int load_roots(void) {          /* the authorities MyOS trusts (Mozilla's
     roots_pem = malloc(max);
     int n = roots_pem ? readfile("/System/roots.pem", roots_pem, max) : -1;
     roots_n = n > 0 ? x509_load_pem(&roots, roots_pem, n) : 0;
+    static struct x509_revoked_list revoked;               /* C:\System\revoked.txt: fingerprints never to trust */
+    static char rtext[24 * 1024];
+    int rn = readfile("/System/revoked.txt", rtext, sizeof rtext);
+    if (rn > 0) { x509_load_revoked(&revoked, rtext, rn); x509_revoked = &revoked; }
     return roots_n;
 }
 
