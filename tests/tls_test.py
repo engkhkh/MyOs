@@ -3,7 +3,7 @@
 
 Good cases must connect and download; bad ones must be refused with the right reason.
 Usage: python3 tests/tls_test.py"""
-import datetime, os, subprocess, sys, tempfile, time
+import datetime, os, socket, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..')
@@ -18,8 +18,12 @@ def check(name, ok, detail=''):
     results.append(ok)
     print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '  ' + str(detail)[:300]))
 
+def free_port():
+    """a port nothing else is listening on (a fixed number once hit another server mid-run)"""
+    s = socket.socket(); s.bind(('127.0.0.1', 0)); n = s.getsockname()[1]; s.close(); return n
+
 def run(case, extra=(), host='myos.test', roots=None, date=today):
-    port[0] += 1
+    port[0] = free_port()
     srv = subprocess.Popen(['openssl', 's_server', '-accept', str(port[0]), '-cert', '%s/%s.pem' % (W, case),
                             '-key', '%s/%s.key' % (W, case), '-www', '-quiet'] +
                            (['-cert_chain', '%s/%s.chain.pem' % (W, case)] if os.path.getsize('%s/%s.chain.pem' % (W, case)) else []) + list(extra),
@@ -71,7 +75,7 @@ out = run('expired', ['-no_tls1_3'])
 check('TLS 1.2: an expired certificate is refused too', out.startswith('ERR') and 'expired' in out, out)
 
 # a man in the middle: the leaf of one case served with the key of another
-port[0] += 1
+port[0] = free_port()
 srv = subprocess.Popen(['openssl', 's_server', '-accept', str(port[0]), '-cert', W + '/ec256.pem', '-key', W + '/expired.key', '-www', '-quiet'],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.4)

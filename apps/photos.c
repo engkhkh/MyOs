@@ -10,6 +10,10 @@
  * changed), L likes it (Favourites are kept in C:\System\photos.ini), I shows details,
  * W sets it as the wallpaper, Space starts a slideshow, Esc goes back.
  *
+ * E edits it: crop (free, or Original / Square / 4:3 / 16:9 - drag the box or its
+ * corners), turn left / right, flip, brightness / contrast / saturation. "Save a copy"
+ * writes "<name> (edited).png" next to it (png_write.c); the original is never changed.
+ *
  *     photos                 the collection
  *     photos /Pictures/x.jpg  open one photo straight away */
 #include "ui.h"
@@ -216,6 +220,7 @@ static void show_sel(void) {
     clamp_scroll();
 }
 static void open_photo(int k);
+static void start_edit(void);
 static int chip(int id, int *x, const char *label, int n, int on) {
     char t[90], b[12]; scpy(t, label, 70); scat(t, "  ", 90); scat(t, utoa(n, b), 90);
     int w = ui_text_w(t) + 24, y = HEAD + 6;
@@ -491,6 +496,7 @@ static void draw_photo(void) {
     if (tool(3, &x, zoom ? "Fit" : "100%", 0)) { if (zoom) set_zoom(0); else set_zoom(100); }
     if (tool(4, &x, "+", 0)) set_zoom(pct_now() * 5 / 4 + 1);
     if (tool(5, &x, "Turn", 0)) rotate();
+    if (tool(10, &x, "Edit", 0)) { start_edit(); return; }
     if (tool(6, &x, p->fav ? "  Liked" : "  Like", p->fav)) toggle_fav();
     heart(x - (p->fav ? 71 : 63), 18, p->fav ? PINK : MUTED);
     if (tool(7, &x, "Details", info)) { info = !info; dirty = 1; }
@@ -527,6 +533,7 @@ static void photo_input(void) {
     else if (k == '0') set_zoom(0);
     else if (k == '1') set_zoom(100);
     else if (k == 'r' || k == 'R') rotate();
+    else if (k == 'e' || k == 'E') { start_edit(); return; }
     else if (k == 'l' || k == 'L') toggle_fav();
     else if (k == 'i' || k == 'I') { info = !info; dirty = 1; }
     else if (k == 'w' || k == 'W') say(set_wallpaper(ph[view[cur]].path) == 0 ? "Wallpaper set" : "Could not use it as wallpaper");
@@ -542,6 +549,305 @@ static void photo_input(void) {
         dirty = 1;
     }
     if (!ui.down) drag = 0;
+}
+
+/* ---------------- editing: crop, turn, flip, light and colour; saved as a new PNG ---------------- */
+uint8_t *png_encode_rgba(const uint32_t *px, int w, int h, int alpha, int *len);   /* png_write.c */
+static int editing, edit_changed_pixels;
+static int crop_x, crop_y, crop_w, crop_h;        /* in picture pixels */
+static int ratio;                                 /* 0 Free, 1 Original, 2 Square, 3 4:3, 4 16:9 */
+static int base_w, base_h;                        /* the picture's shape when editing started ("Original") */
+static int adj[3];                                /* brightness, contrast, saturation: -100 .. 100 */
+static int ed_drag;                               /* 1 move the crop, 2..5 a corner, 10 + k slider k */
+static int ed_mx, ed_my, ed_x0, ed_y0, ed_w0, ed_h0;
+static uint32_t *eview, *eshow; static int ev_w, ev_h, ev_x, ev_y, ev_dirty = 1, show_dirty = 1;
+static uint8_t lut[256];
+static const char *ratio_names[] = { "Free", "Original", "Square", "4:3", "16:9" };
+static const char *adj_names[] = { "Brightness", "Contrast", "Saturation" };
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static void make_lut(void) {                      /* brightness, then contrast around the middle grey */
+    int b = adj[0] * 128 / 100, c = adj[1] >= 0 ? 256 + adj[1] * 512 / 100 : 256 + adj[1] * 256 / 100;
+    for (int v = 0; v < 256; v++) lut[v] = (uint8_t)clampi((((v + b) - 128) * c >> 8) + 128, 0, 255);
+}
+static uint32_t adjust(uint32_t p) {
+    int r = lut[(p >> 16) & 255], g = lut[(p >> 8) & 255], b = lut[p & 255];
+    if (adj[2]) {                                  /* saturation: towards or away from the pixel's grey */
+        int grey = (r * 77 + g * 150 + b * 29) >> 8, k = 256 + adj[2] * 256 / 100;
+        r = clampi(grey + ((r - grey) * k >> 8), 0, 255);
+        g = clampi(grey + ((g - grey) * k >> 8), 0, 255);
+        b = clampi(grey + ((b - grey) * k >> 8), 0, 255);
+    }
+    return (p & 0xFF000000) | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+}
+static int ed_area_w(void) { return ui.w - INFO_W; }
+static void ed_layout(void) {                     /* the whole picture, fitted, with room for the crop handles */
+    ev_dirty = 0; show_dirty = 1;
+    if (eview) { free(eview); eview = 0; }
+    if (eshow) { free(eshow); eshow = 0; }
+    if (!img.px) return;
+    int aw = ed_area_w() - 56, ah = ui.h - BAR - FOOT - 56;
+    if (aw < 40) aw = 40;
+    if (ah < 40) ah = 40;
+    ev_w = img.w; ev_h = img.h;
+    if (ev_w > aw) { ev_h = ev_h * aw / ev_w; ev_w = aw; }
+    if (ev_h > ah) { ev_w = ev_w * ah / ev_h; ev_h = ah; }
+    if (ev_w < 1) ev_w = 1;
+    if (ev_h < 1) ev_h = 1;
+    ev_x = (ed_area_w() - ev_w) / 2; ev_y = BAR + (ui.h - BAR - FOOT - ev_h) / 2;
+    eview = malloc(ev_w * ev_h * 4); eshow = malloc(ev_w * ev_h * 4);
+    if (!eview || !eshow) { err = "Not enough memory."; return; }
+    image_resample(&img, 0, 0, img.w, img.h, eview, ev_w, ev_h);
+}
+static void ed_refresh(void) {                    /* the preview with the light and colour changes */
+    show_dirty = 0;
+    if (!eview) return;
+    make_lut();
+    for (int y = 0; y < ev_h; y++) for (int x = 0; x < ev_w; x++) {
+        uint32_t c = ((x >> 3) + (y >> 3)) & 1 ? 0x3A3F4B : 0x2C313C, p = adjust(eview[y * ev_w + x]);
+        eshow[y * ev_w + x] = img.has_alpha ? over(p, c) : p & 0xFFFFFF;
+    }
+}
+static int to_sx(int px) { return ev_x + px * ev_w / img.w; }
+static int to_sy(int py) { return ev_y + py * ev_h / img.h; }
+static void ratio_of(int *rw, int *rh) {
+    static const int R[5][2] = { { 0, 0 }, { 0, 0 }, { 1, 1 }, { 4, 3 }, { 16, 9 } };
+    if (ratio == 1) { *rw = base_w; *rh = base_h; } else { *rw = R[ratio][0]; *rh = R[ratio][1]; }
+    if (ratio >= 3 && img.h > img.w) { int t = *rw; *rw = *rh; *rh = t; }   /* a tall picture gets a tall 4:3 */
+}
+static void apply_ratio(void) {                   /* the biggest box of that shape inside the current crop, centred */
+    if (!ratio) return;
+    int rw, rh; ratio_of(&rw, &rh);
+    int w = crop_w, h = crop_h;
+    if (w * rh > h * rw) w = h * rw / rh; else h = w * rh / rw;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    crop_x += (crop_w - w) / 2; crop_y += (crop_h - h) / 2; crop_w = w; crop_h = h;
+}
+static void crop_all(void) { crop_x = crop_y = 0; crop_w = img.w; crop_h = img.h; apply_ratio(); }
+static void start_edit(void) {
+    if (!img.px || err) { say("This photo can't be edited"); return; }
+    editing = 1; edit_changed_pixels = 0; ed_drag = 0;
+    adj[0] = adj[1] = adj[2] = 0; ratio = 0;
+    base_w = img.w; base_h = img.h;
+    zoom = 0; info = 0;
+    crop_all();
+    ev_dirty = 1;
+}
+static void turn_img(int clockwise) {
+    uint32_t *r = malloc(img.w * img.h * 4);
+    if (!r) { say("Not enough memory to turn it"); return; }
+    for (int y = 0; y < img.h; y++) for (int x = 0; x < img.w; x++) {
+        int nx = clockwise ? img.h - 1 - y : y, ny = clockwise ? x : img.w - 1 - x;
+        r[ny * img.h + nx] = img.px[y * img.w + x];
+    }
+    free(img.px); img.px = r;
+    int t = img.w; img.w = img.h; img.h = t;
+    t = base_w; base_w = base_h; base_h = t;
+    edit_changed_pixels = 1; ev_dirty = 1;
+    crop_all();
+}
+static void flip_img(void) {
+    for (int y = 0; y < img.h; y++) {
+        uint32_t *row = img.px + y * img.w;
+        for (int a = 0, b = img.w - 1; a < b; a++, b--) { uint32_t t = row[a]; row[a] = row[b]; row[b] = t; }
+    }
+    crop_x = img.w - crop_x - crop_w;
+    edit_changed_pixels = 1; ev_dirty = 1;
+}
+static void end_edit(int reload) {
+    editing = 0; ed_drag = 0;
+    if (eview) { free(eview); eview = 0; }
+    if (eshow) { free(eshow); eshow = 0; }
+    if (reload && edit_changed_pixels) load_photo(); else dirty = 1;
+}
+static int file_exists(const char *path) { char b[4]; return readfile(path, b, 1) > 0; }
+static void save_copy(void) {
+    struct photo *p = &ph[view[cur]];
+    int w = crop_w, h = crop_h;
+    uint32_t *buf = malloc(w * h * 4);
+    if (!buf) { say("Not enough memory to save"); return; }
+    make_lut();
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) buf[y * w + x] = adjust(img.px[(crop_y + y) * img.w + crop_x + x]);
+    say("Saving..."); ui_present();
+    int len = 0;
+    uint8_t *png = png_encode_rgba(buf, w, h, img.has_alpha, &len);
+    free(buf);
+    if (!png) { say("Not enough memory to save"); return; }
+    /* "<name> (edited).png" next to the original, never over it */
+    char dir[200], base[64], path[200], b[12];
+    scpy(dir, p->path, 200);
+    int sl = -1; for (int i = 0; dir[i]; i++) if (dir[i] == '/') sl = i;
+    dir[sl > 0 ? sl : 1] = 0;
+    scpy(base, p->name, 64);
+    int dot = -1; for (int i = 0; base[i]; i++) if (base[i] == '.') dot = i;
+    if (dot > 0) base[dot] = 0;
+    for (int n = 1; n < 100; n++) {
+        scpy(path, dir, 200); if (slen(dir) > 1) scat(path, "/", 200);
+        scat(path, base, 200); scat(path, n == 1 ? " (edited)" : " (edited ", 200);
+        if (n > 1) { scat(path, utoa(n, b), 200); scat(path, ")", 200); }
+        scat(path, ".png", 200);
+        if (!file_exists(path)) break;
+    }
+    int ok = writefile(path, png, len) == len;
+    free(png);
+    if (!ok) { say("Could not save (is the disk full?)"); return; }
+    /* add it to the collection, right after the original, and show it */
+    if (nph < MAXP) {
+        int at = view[cur] + 1;
+        for (int i = nph; i > at; i--) ph[i] = ph[i - 1];
+        nph++;
+        struct photo *q = &ph[at];
+        struct photo src = ph[at - 1];
+        for (int i = 0; i < (int)sizeof *q; i++) ((char *)q)[i] = 0;
+        scpy(q->path, path, 200);
+        scpy(q->name, path + slen(dir) + (slen(dir) > 1), 64);
+        q->folder = src.folder; q->size = len;
+        if (q->folder >= 0) fcount[q->folder]++;
+        build_view();
+        end_edit(0);
+        for (int k = 0; k < nview; k++) if (view[k] == at) { cur = k; sel = k; }
+        load_photo();
+    } else end_edit(1);
+    char m[80]; scpy(m, "Saved a copy: ", 80); scat(m, ph[view[cur]].name, 80);
+    say(m);
+}
+static int slider(int k, int x, int y, int w) {          /* -100 .. 100; returns 1 while it changes */
+    char t[40], b[12];
+    scpy(t, adj_names[k], 40);
+    ui_text(x, y, t, TEXT);
+    scpy(t, adj[k] > 0 ? "+" : "", 40); if (adj[k] < 0) scat(t, "-", 40); scat(t, utoa(adj[k] < 0 ? -adj[k] : adj[k], b), 40);
+    ui_text(x + w - ui_text_w(t), y, t, MUTED);
+    int ty = y + 26, kx = x + (adj[k] + 100) * w / 200;
+    ui_rfill(x, ty - 2, w, 4, 2, LINE);
+    if (adj[k] > 0) ui_fill(x + w / 2, ty - 2, kx - x - w / 2, 4, ACCENT);
+    else ui_fill(kx, ty - 2, x + w / 2 - kx, 4, ACCENT);
+    ui_rfill(kx - 7, ty - 7, 14, 14, 7, ed_drag == 10 + k ? 0xFFFFFF : 0xD1D5DB);
+    if (ui.pressed && ui_hit(x - 8, ty - 10, w + 16, 20)) ed_drag = 10 + k;
+    if (ed_drag == 10 + k && ui.down) {
+        int v = clampi((ui.mx - x) * 200 / w - 100, -100, 100);
+        if (v > -6 && v < 6) v = 0;                         /* snaps to the middle */
+        if (v != adj[k]) { adj[k] = v; show_dirty = 1; return 1; }
+    }
+    return 0;
+}
+static int panel_btn(int x, int y, int w, const char *label, int primary) {
+    int hot = ui_hit(x, y, w, 30);
+    ui_rfill(x, y, w, 30, 6, primary ? (hot ? 0x93C5FD : ACCENT) : (hot ? PANEL_HI : PANEL));
+    ui_text_center(x, y + 7, w, label, primary ? 0x0B1220 : TEXT, primary);
+    return ui_clicked(x, y, w, 30);
+}
+static void draw_edit(void) {
+    struct photo *p = &ph[view[cur]];
+    if (ev_dirty || ui.resized) ed_layout();
+    if (show_dirty) ed_refresh();
+    ui_fill(0, 0, ui.w, ui.h, BG);
+    if (eshow) pblit(eshow, ev_w, ev_h, ev_x, ev_y, 0, BAR, ed_area_w(), ui.h - BAR - FOOT);
+    /* the crop: dim what will be cut off, a frame, thirds lines and corner handles */
+    int x0 = to_sx(crop_x), y0 = to_sy(crop_y), x1 = to_sx(crop_x + crop_w), y1 = to_sy(crop_y + crop_h);
+    for (int y = ev_y; y < ev_y + ev_h; y++) {
+        if (y < 0 || y >= ui.h) continue;
+        uint32_t *row = ui.px + y * ui.w;
+        for (int x = ev_x; x < ev_x + ev_w && x < ui.w; x++)
+            if (x < x0 || x >= x1 || y < y0 || y >= y1) row[x] = (row[x] >> 2) & 0x3F3F3F;
+    }
+    ui_frame(x0, y0, x1 - x0, y1 - y0, 0xFFFFFF);
+    if (ed_drag) for (int k = 1; k < 3; k++) {
+        ui_fill(x0 + (x1 - x0) * k / 3, y0, 1, y1 - y0, 0xBFBFBF);
+        ui_fill(x0, y0 + (y1 - y0) * k / 3, x1 - x0, 1, 0xBFBFBF);
+    }
+    int hx[4] = { x0, x1, x0, x1 }, hy[4] = { y0, y0, y1, y1 };
+    for (int k = 0; k < 4; k++) ui_fill(hx[k] - 5, hy[k] - 5, 10, 10, 0xFFFFFF);
+    /* toolbar */
+    ui_fill(0, 0, ui.w, BAR, 0x1C2029);
+    ui_fill(0, BAR - 1, ui.w, 1, LINE);
+    char t[100]; scpy(t, "Editing  ", 100); scat(t, p->name, 100);
+    ui_textb(16, 14, t, TEXT);
+    /* the panel */
+    int px = ui.w - INFO_W, y = BAR + 14, w = INFO_W - 32;
+    ui_fill(px, BAR, INFO_W, ui.h - BAR - FOOT, 0x1C2029);
+    ui_fill(px, BAR, 1, ui.h - BAR - FOOT, LINE);
+    px += 16;
+    ui_textb(px, y, "Crop", TEXT); y += 24;
+    int cxp = px;
+    for (int k = 0; k < 5; k++) {
+        int bw = ui_text_w(ratio_names[k]) + 18;
+        if (cxp + bw > ui.w - 12) { cxp = px; y += 34; }
+        int on = ratio == k, hot = ui_hit(cxp, y, bw, 26);
+        ui_rfill(cxp, y, bw, 26, 13, on ? ACCENT : hot ? PANEL_HI : PANEL);
+        ui_text(cxp + 9, y + 5, ratio_names[k], on ? 0x0B1220 : TEXT);
+        if (ui_clicked(cxp, y, bw, 26)) { ratio = k; if (k) { crop_all(); } }
+        cxp += bw + 6;
+    }
+    y += 40;
+    int third = (w - 12) / 3;
+    if (panel_btn(px, y, third, "Turn L", 0)) turn_img(0);
+    if (panel_btn(px + third + 6, y, third, "Turn R", 0)) turn_img(1);
+    if (panel_btn(px + 2 * (third + 6), y, third, "Flip", 0)) flip_img();
+    y += 48;
+    ui_textb(px, y, "Adjust", TEXT); y += 26;
+    for (int k = 0; k < 3; k++) { slider(k, px, y, w); y += 52; }
+    int by = ui.h - FOOT - 48;
+    if (by < y + 4) by = y + 4;
+    int half = (w - 8) / 2;
+    if (panel_btn(px, by - 38, w, "Reset", 0)) { adj[0] = adj[1] = adj[2] = 0; ratio = 0; crop_all(); show_dirty = 1; }
+    if (panel_btn(px, by, half, "Cancel", 0)) { end_edit(1); return; }
+    if (panel_btn(px + half + 8, by, half, "Save a copy", 1)) { save_copy(); return; }
+    if (!ui.down) ed_drag = 0;
+    /* bottom line */
+    int fy = ui.h - FOOT;
+    ui_fill(0, fy, ui.w, FOOT, 0x1C2029);
+    ui_fill(0, fy, ui.w, 1, LINE);
+    char s[120], b[12];
+    scpy(s, "Crop: ", 120); scat(s, utoa(crop_w, b), 120); scat(s, " x ", 120); scat(s, utoa(crop_h, b), 120);
+    scat(s, "    the original is kept - Save a copy makes a new PNG", 120);
+    ui_text(12, fy + 7, s, MUTED);
+    if ((int)(note_until - ticks()) > 0) ui_textb(ui.w - 12 - ui_text_w(note), fy + 7, note, 0x86EFAC);
+}
+static void edit_input(void) {
+    int k = ui.key;
+    if (k == KEY_ESC) { end_edit(1); return; }
+    if (k == '\n') { save_copy(); return; }
+    if (k == 'r' || k == 'R') turn_img(1);
+    if (k == 'f' || k == 'F') flip_img();
+    if (!eview) return;
+    /* dragging the crop box or one of its corners */
+    if (ui.pressed && ui.mx < ed_area_w() && ui.my >= BAR && ui.my < ui.h - FOOT) {
+        int x0 = to_sx(crop_x), y0 = to_sy(crop_y), x1 = to_sx(crop_x + crop_w), y1 = to_sy(crop_y + crop_h);
+        int hx[4] = { x0, x1, x0, x1 }, hy[4] = { y0, y0, y1, y1 };
+        ed_drag = 0;
+        for (int c = 0; c < 4; c++) if (ui.mx >= hx[c] - 12 && ui.mx <= hx[c] + 12 && ui.my >= hy[c] - 12 && ui.my <= hy[c] + 12) ed_drag = 2 + c;
+        if (!ed_drag && ui.mx >= x0 && ui.mx < x1 && ui.my >= y0 && ui.my < y1) ed_drag = 1;
+        ed_mx = ui.mx; ed_my = ui.my; ed_x0 = crop_x; ed_y0 = crop_y; ed_w0 = crop_w; ed_h0 = crop_h;
+    }
+    if (ed_drag >= 1 && ed_drag <= 5 && ui.down && ui.moved) {
+        int ddx = (ui.mx - ed_mx) * img.w / ev_w, ddy = (ui.my - ed_my) * img.h / ev_h, minsz = 16;
+        if (ed_drag == 1) {
+            crop_x = clampi(ed_x0 + ddx, 0, img.w - crop_w);
+            crop_y = clampi(ed_y0 + ddy, 0, img.h - crop_h);
+        } else {
+            int c = ed_drag - 2, left = c == 0 || c == 2, top = c == 0 || c == 1;
+            /* the opposite corner stays put */
+            int ax = left ? ed_x0 + ed_w0 : ed_x0, ay = top ? ed_y0 + ed_h0 : ed_y0;
+            int nx = clampi(left ? ed_x0 + ddx : ed_x0 + ed_w0 + ddx, 0, img.w);
+            int ny = clampi(top ? ed_y0 + ddy : ed_y0 + ed_h0 + ddy, 0, img.h);
+            int w = left ? ax - nx : nx - ax, h = top ? ay - ny : ny - ay;
+            if (w < minsz) w = minsz;
+            if (h < minsz) h = minsz;
+            if (ratio) {                                   /* keep the shape: follow the longer pull */
+                int rw, rh; ratio_of(&rw, &rh);
+                if (w * rh > h * rw) h = w * rh / rw; else w = h * rw / rh;
+                int maxw = left ? ax : img.w - ax, maxh = top ? ay : img.h - ay;
+                if (w > maxw) { w = maxw; h = w * rh / rw; }
+                if (h > maxh) { h = maxh; w = h * rw / rh; }
+            } else {
+                if (w > (left ? ax : img.w - ax)) w = left ? ax : img.w - ax;
+                if (h > (top ? ay : img.h - ay)) h = top ? ay : img.h - ay;
+            }
+            crop_w = w; crop_h = h;
+            crop_x = left ? ax - w : ax; crop_y = top ? ay - h : ay;
+        }
+    }
 }
 
 int main(void) {
@@ -578,11 +884,15 @@ int main(void) {
         if (mode == 0) {
             grid_keys();
             if (mode == 0) more = draw_grid();
+        } else if (editing) {
+            edit_input();
+            if (editing) draw_edit(); else draw_photo();
         } else {
             photo_input();
-            if (mode == 1) draw_photo();
+            if (mode == 1 && editing) draw_edit();
+            else if (mode == 1) draw_photo();
         }
-        if (mode == 1 && dirty) { draw_photo(); }
+        if (mode == 1 && !editing && dirty) { draw_photo(); }
         ui_present();
         if (mode == 0 && more) { make_one_thumb(); ui_wait(1); continue; }
         int wait = -1;

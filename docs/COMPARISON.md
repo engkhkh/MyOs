@@ -1,6 +1,6 @@
 # MyOS compared with Windows 11, macOS and Ubuntu Linux
 
-Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos added). "Yes" means the feature exists and works in
+Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing added). "Yes" means the feature exists and works in
 MyOS today; "Partly" means a simpler version exists; "No" means it is missing.
 The big three are mature systems built by large teams over decades; MyOS is a
 from-scratch learning OS, so the point of this table is to show what is
@@ -33,7 +33,7 @@ there, what is simpler, and what to build next.
 | Web browser | Edge (full web) | Safari | Firefox | Simple HTML + pictures, http only |
 | Hardware | USB, NVMe, Bluetooth, ACPI power | Same | Same | PS/2 keyboard + mouse, IDE disk; **no USB, no NVMe, no Bluetooth** |
 | Updates / app store | Windows Update, Store | App Store | apt, Snap | **No** (programs are copied to C:\Apps) |
-| Apps included | Many | Many | Many | Explorer, Notepad, Terminal, Paint, Calculator, Music, Photos (gallery), Pictures (viewer), Web, Notes, Contacts, Calendar, Clock, Task Manager, Settings, 5 games |
+| Apps included | Many | Many | Many | Explorer, Notepad, Terminal, Paint, Calculator, Music, Photos (gallery + editing), Pictures (viewer), Web, Notes, Contacts, Calendar, Clock, Task Manager, Settings, 5 games |
 | Runs on | PCs, tablets | Macs | PCs, servers, Raspberry Pi | QEMU (and PCs with BIOS + IDE + PS/2) |
 
 ## What MyOS 2.7 took from the others

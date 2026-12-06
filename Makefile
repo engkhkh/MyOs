@@ -35,11 +35,15 @@ apps/text.o: text.c text.h arabic_font.h
 # programs that use the widget toolkit (apps/ui.c)
 UI_APPS = apps/solitaire.elf apps/freecell.elf apps/spider.elf apps/notes.elf apps/contacts.elf apps/calendar.elf apps/widgets.elf apps/viewer.elf apps/photos.elf apps/web.elf
 $(UI_APPS): apps/%.elf: apps/crt0.o apps/malloc.o apps/ui.o apps/cards.o apps/image.o apps/jpeg.o apps/text.o apps/%.o apps/user.ld
-	ld -m elf_i386 --no-warn-rwx-segments -T apps/user.ld -o $@ apps/crt0.o apps/$*.o apps/ui.o apps/cards.o apps/image.o apps/jpeg.o apps/text.o apps/malloc.o $(if $(filter web,$*),apps/crypto.o apps/x509.o apps/tls.o)
+	ld -m elf_i386 --no-warn-rwx-segments -T apps/user.ld -o $@ apps/crt0.o apps/$*.o apps/ui.o apps/cards.o apps/image.o apps/jpeg.o apps/text.o apps/malloc.o $(if $(filter web,$*),apps/crypto.o apps/x509.o apps/tls.o) $(if $(filter photos,$*),apps/png_write.o)
 
 # the Web browser also gets https: crypto, certificates, TLS 1.3
 apps/web.elf: apps/crypto.o apps/x509.o apps/tls.o
 apps/web.o: apps/tls.h apps/crypto.h
+# Photos saves edited pictures as PNG: the kernel's PNG writer, built for programs
+apps/photos.elf: apps/png_write.o
+apps/png_write.o: png_write.c
+	gcc $(UCFLAGS) -DMYOS_APP -c $< -o $@
 apps/crypto.o apps/x509.o apps/tls.o: apps/%.o: apps/%.c apps/crypto.h apps/tls.h
 	gcc $(UCFLAGS) -c $< -o $@
 

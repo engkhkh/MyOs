@@ -113,6 +113,11 @@ def disk_part():
 def mtype(path):
     r = subprocess.run(['mtype', '-i', OUT + '/part.img', '::' + path], capture_output=True)
     return r.stdout.decode(errors='replace') if r.returncode == 0 else None
+def mcopy_out(path):
+    """copy a file out of the test disk; returns where it went, or None"""
+    dst = OUT + '/out_' + os.path.basename(path).replace(' ', '_')
+    r = subprocess.run(['mcopy', '-o', '-i', OUT + '/part.img', '::' + path, dst], capture_output=True)
+    return dst if r.returncode == 0 else None
 def mexists(path):
     return subprocess.run(['mdir', '-i', OUT + '/part.img', '::' + path], capture_output=True).returncode == 0
 
@@ -562,7 +567,18 @@ def photos_tests(vm):
     second = im[cy + 104:cy + 204, cx + 30 + 176:cx + 30 + 176 + 140]
     first = im[cy + 104:cy + 204, cx + 30:cx + 170]
     check('photos', 'search "val" leaves one photo (Valley.jpg)', first.std() > 12 and second.std() < 12, (first.std(), second.std()))
-    vm.key('esc'); time.sleep(0.4); vm.key('esc'); time.sleep(1)
+    vm.key('esc'); time.sleep(0.4); vm.key('esc'); time.sleep(0.8)   # leave the search box, then clear it
+    # v3.4: edit a photo - Square crop, turn right, brighter - and save a copy
+    vm.key('home'); time.sleep(0.3); vm.key('ret'); time.sleep(3)          # Aurora.bmp
+    vm.key('e'); time.sleep(2)
+    px = cx + (w - 2) - 260 + 16                          # the edit panel
+    vm.key('r'); time.sleep(2)                            # turn right: 800 x 1280
+    vm.click(px + 177, cy + 82 + 13); time.sleep(1.5)     # Square
+    vm.drag(px + 114, cy + 256, px + 200, cy + 256); time.sleep(1.5)   # Brightness to about +75
+    vm.shot('135_photos_edit', 'v3.4 Photos: editing - a Square crop of the turned photo, brighter; the dimmed part will be cut off')
+    vm.key('ret'); time.sleep(8)                          # Save a copy (PNG)
+    vm.shot('136_photos_saved', 'v3.4 Photos: the edited copy, saved next to the original as "Aurora (edited).png"')
+    vm.key('esc'); time.sleep(0.6); vm.key('esc'); time.sleep(1)
 
 def https_tests(vm):
     """v3.1: https - TLS 1.3 to tests/httpsserver.py, certificates from tests/make_certs.py"""
@@ -857,6 +873,18 @@ def boot1_disk():
     check('dark', 'the dark mode choice is saved in settings.ini', 'dark=0' in ini, '')
     fav = mtype('/System/photos.ini') or ''
     check('photos', 'the liked photo is saved in C:\\System\\photos.ini', 'fav=/Pictures/Aurora.bmp' in fav, fav.replace('\r\n', ' '))
+    got = mcopy_out('/Pictures/Aurora (edited).png')
+    ok, why = False, 'missing'
+    if got:
+        from PIL import Image as PI
+        src = mcopy_out('/Pictures/Aurora.bmp')
+        ed = PI.open(got).convert('RGB'); orig = PI.open(src).convert('RGB') if src else None
+        lum_e = np.asarray(ed).astype(int).mean()
+        ref = orig.rotate(-90, expand=True).crop((0, 240, 800, 1040)) if orig else None
+        lum_o = np.asarray(ref).astype(int).mean() if ref else 0
+        ok = ed.size == (800, 800) and (not ref or lum_e > lum_o + 15)
+        why = (ed.size, round(lum_e, 1), round(lum_o, 1))
+    check('photos', 'v3.4: the edited copy is a PNG, turned and cropped square (800 x 800) and brighter', ok, why)
     a = mtype('/مرحبا.txt') or ''
     check('arabic', 'an Arabic file name on the disk (UTF-16 long name), its text saved as UTF-8',
           a.startswith('مرحبا بالعالم\nسلام MyOS 3.0') and not mexists('/arabic.txt'), repr(a[:40]))
@@ -868,7 +896,7 @@ def boot1_disk():
         ok = False
         if shots:
             from PIL import Image
-            import io, numpy as np
+            import io
             subprocess.run(['mcopy', '-n', '-i', OUT + '/part.img', '::/Pictures/Screenshots/' + shots[0].split('/')[-1], OUT + '/shot_from_disk.png'], capture_output=True)
             try:
                 a = np.array(Image.open(OUT + '/shot_from_disk.png').convert('RGB')).astype(int)
@@ -929,7 +957,7 @@ def host_suites():
     r = run('./fz cases/*.png jcases/*.jpg gcases/*.gif 2>&1 | tail -1')
     check('decoders', 'fuzz: damaged PNG/JPEG/GIF files never crash (ASan+UBSan)', 'no crash' in r.stdout, r.stdout.strip())
     # v3.1 https: the crypto against OpenSSL, and the TLS 1.3 client against OpenSSL's server
-    for name, script in (('crypto', 'crypto_test.py'), ('tls', 'tls_test.py')):
+    for name, script in (('crypto', 'crypto_test.py'), ('tls', 'tls_test.py'), ('png', 'png_test.py')):
         r = subprocess.run([sys.executable, '-W', 'ignore', HERE + '/' + script], capture_output=True, text=True)
         lines = r.stdout.strip().splitlines()
         for l in lines[:-1]:

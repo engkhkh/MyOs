@@ -1,6 +1,6 @@
 # MyOS — a Windows-style OS built from scratch
 
-Version 3.3 (stage 33: Photos). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
+Version 3.4 (stage 34: photo editing). See docs/COMPARISON.md for how MyOS compares with them. A 32-bit x86 operating system with a graphical
 desktop (1024x768, mouse, draggable windows, taskbar, Start menu), a FAT32 drive C:,
 and real programs: they are loaded from disk, run in user mode (ring 3) in their own
 protected memory, and share the CPU through preemptive multitasking.
@@ -110,7 +110,12 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   a photo to see it big: Left / Right (or the round buttons) for the others, + / - or a
   double-click to zoom and drag to look around, R turns it (on screen only - the file is
   not changed), L likes it (kept in C:\System\photos.ini), I shows details, W sets the
-  wallpaper, Space runs a slideshow, Esc goes back. Always dark, like a light table
+  wallpaper, Space runs a slideshow, Esc goes back. Always dark, like a light table.
+  **Edit** (3.4, E or the Edit button): crop - free, or Original / Square / 4:3 / 16:9,
+  drag the box or its corners - turn left / right, flip, and Brightness / Contrast /
+  Saturation sliders with a live preview. "Save a copy" writes `<name> (edited).png`
+  next to the original (which is never changed), using the same PNG writer as
+  screenshots (now also with see-through pixels); `tests/png_test.py` checks it with Pillow
 - **Pictures**: shows **.jpg / .jpeg**, **.png**, **.gif** and .bmp files up to 6 megapixels:
   JPEG photos (normal and progressive, any subsampling, turned upright using the
   camera's EXIF orientation - phone photos come out the right way up) and every kind of
@@ -338,5 +343,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 31. ✅ https: TLS 1.3 client with certificate checks (crypto.c, x509.c, tls.c, random.c)
 32. ✅ TLS 1.2 and P-256 key exchange for older servers
 33. ✅ Photos app (apps/photos.c)
-34. Certificate revocation checks; editing photos (crop, save turned)
-35. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+34. ✅ Photo editing: crop, turn, flip, light and colour, Save a copy (PNG)
+35. Certificate revocation checks
+36. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
