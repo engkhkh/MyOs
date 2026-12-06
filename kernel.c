@@ -99,6 +99,10 @@ static int decode(uint8_t sc) {
         if (ctrl && ext && sc == 0x4B) return KEY_DESK_PREV;
         if (ctrl && sc == 0x20) return KEY_DESK_NEW;           /* Win+Ctrl+D: a new desktop */
         if (ctrl && sc == 0x3E) return KEY_DESK_CLOSE;         /* Win+Ctrl+F4: close this desktop */
+        if (ctrl && sc == 0x2E) return KEY_FILTER;             /* Win+Ctrl+C: colour filter on / off */
+        if (sc == 0x0D || sc == 0x4E) return KEY_ZOOM_IN;      /* Win+Plus (= key or keypad +): Magnifier */
+        if (sc == 0x0C || sc == 0x4A) return KEY_ZOOM_OUT;     /* Win+Minus */
+        if (sc == 0x01) return KEY_ZOOM_OFF;                   /* Win+Esc: Magnifier off */
         if (sc == 0x26) return KEY_LOCK;                       /* Win+L: lock */
         if (sc == 0x12) return KEY_WIN_E;                      /* Win+E: File Explorer */
         if (sc == 0x20) return KEY_WIN_D;                      /* Win+D: show the desktop */

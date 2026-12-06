@@ -50,9 +50,9 @@ enum { APP_TERMINAL, APP_NOTEPAD, APP_CLOCK, APP_SYSINFO, APP_ABOUT, APP_EXPLORE
 static const char *app_names[APP_COUNT]  = { "terminal", "notepad", "clock", "sysinfo", "about", "explorer", "taskmgr", "", "settings" };
 static const char *app_titles[APP_COUNT] = { "Terminal", "Notepad", "Clock", "This PC", "About MyOS", "File Explorer", "Task Manager", "Program error", "Settings" };
 static const int app_w[APP_COUNT] = { CON_COLS * 8 + 14, 600, 240, 380, 400, 660, 580, 420 , 560 };
-static const int app_h[APP_COUNT] = { CON_ROWS * 16 + 46, 420, 290, 390, 270, 520, 460, 190 , 506 };
+static const int app_h[APP_COUNT] = { CON_ROWS * 16 + 46, 420, 290, 390, 270, 520, 460, 190 , 606 };
 static const int app_x[APP_COUNT] = { 150, 240, 720, 330, 300, 190, 400, 300 , 250 };
-static const int app_y[APP_COUNT] = { 50, 110, 60, 150, 200, 60, 120, 280 , 60 };
+static const int app_y[APP_COUNT] = { 50, 110, 60, 150, 200, 60, 120, 280 , 40 };
 
 #define TITLE_H   30
 #define TASKBAR_H 44
@@ -407,7 +407,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 3.6", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 3.7", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -447,7 +447,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 3.6  -  ZIP files", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 3.7  -  Accessibility", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -2446,6 +2446,9 @@ static const char *speed_names[4] = { "Slow", "Normal", "Fast", "Fastest" };
 #define SH_CHIME 32
 #define SH_DARK  33
 #define SH_SPEED 40     /* 40..43 */
+#define SH_FILTER 50    /* 50..53 */
+#define SH_ZOOMM 60
+#define SH_ZOOMP 61
 
 static void settings_changed(int visual) {
     settings_apply();
@@ -2472,6 +2475,20 @@ static void next_picture(void) {
     settings_changed(1);
 }
 
+/* ---------- accessibility: the Magnifier and colour filters (drawn by gfx.c) ---------- */
+static int last_filter = 1;                                     /* what Win+Ctrl+C turns on */
+void wm_set_zoom(int z) { gfx_set_zoom(z); dirty = 1; }
+void wm_set_filter(int f) {
+    if (f) last_filter = f;
+    cfg.filter = f; gfx_set_filter(f); settings_save(); dirty = 1;
+}
+static int zoom_step(int z, int d) {                            /* 1x 2x 3x 4x 6x 8x */
+    static const int steps[] = { 1, 2, 3, 4, 6, 8 };
+    int i = 0; while (i < 5 && steps[i] < z) i++;
+    i += d; if (i < 0) i = 0; if (i > 5) i = 5;
+    return steps[i];
+}
+
 static int settings_hit(int lx, int ly) {
     for (int i = 0; i <= WALLPAPER_PRESETS; i++) if (inside(lx, ly, 16 + i * 106, 36, 96, 60)) return SH_TILE + i;
     if (inside(lx, ly, 16, 120, 190, 24)) return SH_PIC;
@@ -2483,6 +2500,9 @@ static int settings_hit(int lx, int ly) {
     if (inside(lx, ly, 260, 332, 200, 24)) return SH_CHIME;
     if (inside(lx, ly, 376, 160, 150, 28)) return SH_DARK;
     for (int i = 0; i < 4; i++) if (inside(lx, ly, 16 + i * 100, 402, 92, 24)) return SH_SPEED + i;
+    for (int i = 0; i < 4; i++) if (inside(lx, ly, 16 + i * 120, 466, 112, 24)) return SH_FILTER + i;
+    if (inside(lx, ly, 16, 504, 32, 24)) return SH_ZOOMM;
+    if (inside(lx, ly, 128, 504, 32, 24)) return SH_ZOOMP;
     return -1;
 }
 
@@ -2502,7 +2522,11 @@ static void settings_click(int lx, int ly) {
     else if (h == SH_DARK) { cfg.dark = !cfg.dark; settings_changed(0); }
     else if (h == SH_CHIME) { cfg.chime = !cfg.chime; settings_changed(0); if (cfg.chime) { sound_tone(523, 90); sound_tone(784, 140); } }
     else if (h >= SH_SPEED && h < SH_SPEED + 4) { cfg.mouse = h - SH_SPEED + 1; settings_changed(0); }
+    else if (h >= SH_FILTER && h < SH_FILTER + 4) wm_set_filter(h - SH_FILTER);
+    else if (h == SH_ZOOMM) wm_set_zoom(zoom_step(gfx_get_zoom(), -1));
+    else if (h == SH_ZOOMP) wm_set_zoom(zoom_step(gfx_get_zoom(), 1));
 }
+static const char *filter_names[4] = { "Off", "Greyscale", "Inverted", "High contrast" };
 
 static void small_button(int x, int y, int w, const char *label, int hot, int on) {
     gfx_rfill(x, y, w, 24, 4, on ? C_ACCENT : hot ? C_ACCENT_LIGHT : 0xFFFFFF);
@@ -2582,6 +2606,17 @@ static void draw_settings(int x, int y, int w, int h) {
     /* mouse */
     gfx_text(x + 16, y + 386, "Mouse speed", C_TEXT, 1);
     for (int i = 0; i < 4; i++) small_button(x + 16 + i * 100, y + 402 + 4, 92, speed_names[i], hv == SH_SPEED + i, cfg.mouse == i + 1);
+    gfx_fill(x + 16, y + 438, w - 32, 1, 0xE5E7EB);
+    /* accessibility */
+    gfx_text(x + 16, y + 446, "Accessibility", C_TEXT, 1);
+    gfx_text(x + 140, y + 446, "colour filter: Win+Ctrl+C turns it on and off", C_MUTED, 0);
+    for (int i = 0; i < 4; i++) small_button(x + 16 + i * 120, y + 466, 112, filter_names[i], hv == SH_FILTER + i, cfg.filter == i);
+    small_button(x + 16, y + 504, 32, "-", hv == SH_ZOOMM, 0);
+    int z = gfx_get_zoom();
+    if (z > 1) { p = utoa(b, z * 100); cat(p, "%"); } else cat(b, "Off");
+    gfx_text(x + 88 - kstrlen_(b) * 4, y + 508, b, C_TEXT, 1);
+    small_button(x + 128, y + 504, 32, "+", hv == SH_ZOOMP, 0);
+    gfx_text(x + 172, y + 508, "Magnifier (Win + Plus / Minus, Win + Esc)", C_MUTED, 0);
     gfx_fill(x, y + h - 30, w, 30, 0xF3F4F6);
     gfx_text(x + 16, y + h - 23, fs_mounted() ? "Changes are saved to C:\\settings.ini right away." : "No disk: changes last until restart.", C_MUTED, 0);
 }
@@ -3961,6 +3996,8 @@ static void left_click(void) {
 void wm_init(void) {
     get_cpu_brand();
     apply_accent();
+    gfx_set_filter(cfg.filter);
+    if (cfg.filter) last_filter = cfg.filter;
     build_wallpaper();
     mx = gfx_w / 2; my = gfx_h / 2;
     note_new();
@@ -4080,6 +4117,10 @@ void wm_mouse(int dx, int dy, int buttons) {
 }
 
 void wm_key(int k) {
+    if (k == KEY_ZOOM_IN) { wm_set_zoom(zoom_step(gfx_get_zoom(), 1)); return; }      /* also on the lock screen */
+    if (k == KEY_ZOOM_OUT) { wm_set_zoom(zoom_step(gfx_get_zoom(), -1)); return; }
+    if (k == KEY_ZOOM_OFF) { wm_set_zoom(1); return; }
+    if (k == KEY_FILTER) { wm_set_filter(cfg.filter ? 0 : last_filter); return; }
     if (locked) { lock_key(k); return; }
     if (k == KEY_LOCK) { wm_lock(); return; }
     if (k == KEY_PRTSC) { wm_screenshot(); return; }

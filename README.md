@@ -65,6 +65,14 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   entries that would land outside the folder (`../`, `C:`, `/`) or are encrypted are
   skipped. In the Terminal: `zip <archive.zip> <files or folders...>` and
   `unzip <archive.zip> [folder]`. Limits: no passwords, no ZIP64 (over 4 GB)
+- **Accessibility (3.7)**:
+  - **Magnifier**: Win + Plus makes the whole screen bigger (200%, 300%, 400%, 600%, 800%),
+    centred on the pointer - move the mouse to look around. Win + Minus zooms out, Win + Esc
+    turns it off. Also in Settings, or `magnify 2` / `magnify off` in the Terminal
+  - **Colour filters**: Greyscale, Inverted and High contrast (black, white and full-strength
+    colours) for the whole screen, programs included. Choose one in Settings > Accessibility;
+    Win + Ctrl + C turns it on and off; `filter grey|invert|contrast|off` in the Terminal. The
+    choice is saved in settings.ini
 - **Right-click menus** everywhere:
   - File Explorer, on an item: Open, Open with Notepad, Cut, Copy, Paste into folder,
     Delete, Rename, **Compress to ZIP file**, **Extract all** (on a .zip), Properties. On empty space: View, New folder, New text file, Paste,
@@ -253,6 +261,7 @@ Programs: <name> or run <name>, ps, kill <pid>
 Network: ipconfig, ping <host>, nslookup <host> (Ctrl+C stops ping), web [address]
 Sound: beep, tune, volume [0-100]   (and the music / viewer programs, e.g. `music`)
 Settings: settings (window); tz <hours> and volume <0-100> are saved too
+Screen: magnify <2-8>|off, filter grey|invert|contrast|off
 System: about, mem, memtest, uptime, time, tz <hours>, clear, color, echo,
 beep, gfxbench, bsod / pagefault (crash the kernel on purpose), reboot, shutdown
 
@@ -361,5 +370,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 34. ✅ Photo editing: crop, turn, flip, light and colour, Save a copy (PNG)
 35. ✅ Certificate revocation: OCSP stapling (TLS 1.2 and 1.3) and C:\System\revoked.txt
 36. ✅ ZIP files: Compress to ZIP file / Extract all in File Explorer, zip and unzip in the Terminal
-37. A GitHub Release with the ready-to-run zip
-38. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+37. ✅ Accessibility: Magnifier (Win + Plus / Minus / Esc) and colour filters (Greyscale, Inverted, High contrast)
+38. A GitHub Release with the ready-to-run zip
+39. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

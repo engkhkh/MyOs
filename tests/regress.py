@@ -294,6 +294,7 @@ def boot1():
     photos_tests(vm)
     https_tests(vm)
     zip_tests(vm)
+    access_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -599,6 +600,56 @@ def zip_tests(vm):
     vm.key('ret'); time.sleep(2)
     vm.shot('140_zip_made', 'v3.6 File Explorer: reg.zip made and selected; the status bar shows how much smaller it is')
     vm.key('alt-f4'); time.sleep(0.5)
+
+def access_tests(vm):
+    """v3.7: accessibility - colour filters (Settings, Win+Ctrl+C) and the Magnifier (Win + Plus / Minus / Esc)"""
+    focus_terminal(vm)
+    vm.cmd('settings', 2)
+    x, y, w = front_rect(vm)
+    cx, cy = x + 1, y + 30
+    vm.move(cx + 300, cy + 300); time.sleep(0.5)
+    im = np.asarray(vm.shot('141_access_settings', 'v3.7 Settings > Accessibility: colour filters and the Magnifier')).astype(int)
+    blank = (cx + 500, cy + 120); tb = (600, 745); acc = (cx + 30 + 46, cy + 206)
+    check('access', 'Settings shows the Accessibility section (light page before any filter)', im[blank[1], blank[0]].sum() > 700, im[blank[1], blank[0]])
+    vm.click(cx + 16 + 3 * 120 + 56, cy + 466 + 12); time.sleep(1)       # High contrast
+    im = np.asarray(vm.shot('142_access_contrast', 'v3.7 High contrast: the white page turns black, text white, colours at full strength')).astype(int)
+    check('access', 'High contrast: the white page is black', im[blank[1], blank[0]].sum() < 60, im[blank[1], blank[0]])
+    vm.click(cx + 16 + 1 * 120 + 56, cy + 466 + 12); time.sleep(1)       # Greyscale
+    im = np.asarray(vm.shot('143_access_grey', 'v3.7 Greyscale colour filter')).astype(int)
+    p = im[acc[1], acc[0]]
+    check('access', 'Greyscale: a coloured accent swatch is grey', abs(p[0] - p[1]) < 4 and abs(p[1] - p[2]) < 4, p)
+    vm.click(cx + 16 + 2 * 120 + 56, cy + 466 + 12); time.sleep(1)       # Inverted
+    im = np.asarray(vm.shot('144_access_inverted', 'v3.7 Inverted colours')).astype(int)
+    check('access', 'Inverted: the dark taskbar turns light', im[tb[1], tb[0]].sum() > 600, im[tb[1], tb[0]])
+    vm.key('meta_l-ctrl-c'); time.sleep(1)
+    im = np.asarray(vm.shot('145_access_off', 'v3.7 Win+Ctrl+C turns the filter off')).astype(int)
+    ok1 = im[tb[1], tb[0]].sum() < 200
+    vm.key('meta_l-ctrl-c'); time.sleep(1)
+    im = np.asarray(vm.shot('146_access_on_again', 'v3.7 ... and on again (the last filter: Inverted)')).astype(int)
+    ok2 = im[tb[1], tb[0]].sum() > 600
+    check('access', 'Win+Ctrl+C turns the colour filter off and on again', ok1 and ok2, (ok1, ok2))
+    vm.click(cx + 16 + 56, cy + 466 + 12); time.sleep(1)                  # Off
+    vm.key('alt-f4'); time.sleep(0.6)
+    # the Magnifier
+    focus_terminal(vm)
+    vm.cmd('clear'); vm.cmd('echo The Magnifier makes everything bigger')
+    vm.move(400, 200); time.sleep(0.8)
+    before = np.asarray(vm.shot('147_magnifier_before', 'v3.7 before the Magnifier')).astype(int)
+    vm.key('meta_l-equal'); time.sleep(1.5)
+    after = np.asarray(vm.shot('148_magnifier_2x', 'v3.7 Win + Plus: the Magnifier at 200%, following the pointer')).astype(int)
+    vx, vy = 400 - 256, 200 - 192                                       # the view, centred on the pointer
+    want = before[vy:vy + 384, vx:vx + 512].repeat(2, 0).repeat(2, 1)
+    same = (np.abs(want - after).sum(-1) == 0)
+    same[370:440, 500:560] = True                                       # the pointer, drawn bigger
+    same[(200 - vy) * 2 - 40:(200 - vy) * 2 + 40, (400 - vx) * 2 - 40:(400 - vx) * 2 + 40] = True
+    check('access', 'Magnifier 200%: the screen is the area around the pointer, twice as big', same.mean() > 0.97, round(same.mean(), 4))
+    vm.key('meta_l-equal'); time.sleep(1)
+    vm.shot('149_magnifier_3x', 'v3.7 Win + Plus again: 300%')
+    vm.key('meta_l-minus'); time.sleep(0.5); vm.key('meta_l-esc'); time.sleep(1.5)
+    vm.move(400, 200); time.sleep(0.8)
+    back = np.asarray(vm.shot('150_magnifier_off', 'v3.7 Win + Esc: the Magnifier is off')).astype(int)
+    same = (np.abs(back - before).sum(-1) == 0).mean()
+    check('access', 'Win + Esc turns the Magnifier off (the screen is as before)', same > 0.97, round(same, 4))
 
 def zip_disk_checks():
     import zipfile
@@ -915,6 +966,7 @@ def boot1_disk():
     check('settings', 'tz and volume saved', 'timezone=3' in ini.replace('+', '') or 'timezone=180' in ini, '')
     check('settings', 'explorer_view saved', 'explorer_view=1' in ini)
     check('dark', 'the dark mode choice is saved in settings.ini', 'dark=0' in ini, '')
+    check('access', 'the colour filter choice is saved in settings.ini (off at the end)', 'filter=0' in ini, '')
     fav = mtype('/System/photos.ini') or ''
     check('photos', 'the liked photo is saved in C:\\System\\photos.ini', 'fav=/Pictures/Aurora.bmp' in fav, fav.replace('\r\n', ' '))
     got = mcopy_out('/Pictures/Aurora (edited).png')

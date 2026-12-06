@@ -88,6 +88,10 @@ void kfree(void *p);
 #define KEY_DESK_NEW   0x119          /* Win+Ctrl+D */
 #define KEY_DESK_CLOSE 0x11A          /* Win+Ctrl+F4 */
 #define KEY_LAYOUT     0x11B          /* Alt+Shift / Win+Space: the keyboard language changed */
+#define KEY_ZOOM_IN    0x11C          /* Win+Plus: Magnifier on / zoom in */
+#define KEY_ZOOM_OUT   0x11D          /* Win+Minus */
+#define KEY_ZOOM_OFF   0x11E          /* Win+Esc: Magnifier off */
+#define KEY_FILTER     0x11F          /* Win+Ctrl+C: colour filter on / off */
 #define KEY_UNI(cp)    (0x10000 | (cp))   /* a typed character beyond ASCII (Arabic) */
 #define KEY_IS_UNI(k)  ((k) & 0x10000)
 #define KEY_CP(k)      ((k) & 0xFFFF)
@@ -160,6 +164,10 @@ void gfx_blit(int x, int y, int w, int h, const uint32_t *src);
 void gfx_cursor_move(int x, int y);
 void gfx_cursor_redraw(void);
 void gfx_tint(int x, int y, int w, int h, uint32_t c, int amount);
+void gfx_set_zoom(int z);                  /* the Magnifier: 1 = off, 2..8 */
+int gfx_get_zoom(void);
+void gfx_set_filter(int f);                /* colour filter: 0 off, 1 greyscale, 2 inverted, 3 high contrast */
+int gfx_get_filter(void);
 void gfx_cursor_shape(int shape);          /* 0 arrow, 1 <->, 2 up-down, 3 \\, 4 / */
 void gfx_panic_begin(void);
 void gfx_panic_end(void);
@@ -301,6 +309,7 @@ struct settings {
     int wallpaper; char picture[FS_PATH_MAX];
     int accent, timezone, volume, chime, mouse; int explorer_view; /* mouse speed 1 slow .. 4 fastest */
     int dark;                                /* 1 = dark mode */
+    int filter;                              /* colour filter: 0 off, 1 greyscale, 2 inverted, 3 high contrast */
     char password[12];                       /* "" = no password; else a hash in hex (see shell "password") */
 };
 extern struct settings cfg;
@@ -313,6 +322,8 @@ void password_hash(const char *pw, char out[12]);
 void wm_init(void);
 void wm_mouse(int dx, int dy, int buttons);
 void wm_key(int key);
+void wm_set_zoom(int z);                   /* the Magnifier (1 = off) */
+void wm_set_filter(int f);                 /* colour filter, saved in settings.ini */
 void wm_tick(void);
 void wm_update(void);
 void wm_explorer_background(void);              /* wm.c: makes one picture preview if one is needed */

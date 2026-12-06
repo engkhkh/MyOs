@@ -255,20 +255,96 @@ uint32_t *gfx_snapshot(void) {
 }
 void gfx_restore(const uint32_t *s) { memcpy32(back, s, gfx_w * gfx_h); }
 
-/* ---------- presenting to the screen ---------- */
+/* ---------- presenting to the screen ----------
+ * Two accessibility helpers work here, on the way from the back buffer to the screen,
+ * so they cover everything - windows, programs, the taskbar - without any of them knowing:
+ *   - the Magnifier (gfx_zoom 2..8): the screen shows a part of the desktop, zoom times
+ *     bigger, centred on the pointer (moving the pointer pans the view, like Windows'
+ *     full-screen Magnifier). The mouse still works in desktop coordinates.
+ *   - colour filters: greyscale, inverted colours and high contrast. */
+static int zoom = 1, filter;
+static int vx, vy;                       /* top-left of the magnified part (desktop coordinates) */
+static int cur_x = -100, cur_y = -100;
+static inline uint32_t *fb_row(int y) { return (uint32_t *)((uint8_t *)fb + y * fb_pitch); }
+
+static void view_at(int px, int py, int *ox, int *oy) {
+    int vw = gfx_w / zoom, vh = gfx_h / zoom, x = px - vw / 2, y = py - vh / 2;
+    if (x > gfx_w - vw) x = gfx_w - vw;
+    if (y > gfx_h - vh) y = gfx_h - vh;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    *ox = x; *oy = y;
+}
+
+/* High contrast: greys turn around and are pushed to the ends (white page -> black,
+ * dark text -> white); pale tints become deep ones; strong colours go to full brightness. */
+static uint32_t contrast_map(uint32_t c) {
+    static uint32_t from[1024], to[1024];
+    static uint8_t used[1024];
+    unsigned slot = (c * 2654435761u) >> 22;
+    if (used[slot] && from[slot] == c) return to[slot];
+    int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    int sat = mx - mn, l = (mx + mn) / 2;
+    uint32_t out;
+    if (sat > 60 && mx > 60)                                    /* strong colour: as bright as it goes */
+        out = (uint32_t)(r * 255 / mx) << 16 | (uint32_t)(g * 255 / mx) << 8 | (uint32_t)(b * 255 / mx);
+    else if (sat > 20 && l > 140)                               /* pale tint (selections): a deep one */
+        out = (uint32_t)((r - mn) * 140 / sat) << 16 | (uint32_t)((g - mn) * 140 / sat) << 8 | (uint32_t)((b - mn) * 140 / sat);
+    else {
+        int v = (255 - l - 64) * 2;
+        if (v < 0) v = 0;
+        if (v > 255) v = 255;
+        out = (uint32_t)v * 0x010101;
+    }
+    from[slot] = c; to[slot] = out; used[slot] = 1;
+    return out;
+}
+static inline uint32_t filt(uint32_t c) {
+    switch (filter) {
+    case 1: { uint32_t l = ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8; return l * 0x010101; }
+    case 2: return ~c & 0xFFFFFF;
+    case 3: return contrast_map(c & 0xFFFFFF);
+    }
+    return c;
+}
+/* the colour shown at screen pixel (x, y) */
+static inline uint32_t screen_at(int x, int y) { return filt(back[(vy + y / zoom) * gfx_w + vx + x / zoom]); }
+
+int gfx_get_zoom(void) { return zoom; }
+int gfx_get_filter(void) { return filter; }
+void gfx_set_zoom(int z) { zoom = z < 1 ? 1 : z > 8 ? 8 : z; vx = vy = 0; if (zoom > 1) view_at(cur_x, cur_y, &vx, &vy); }
+void gfx_set_filter(int f) { filter = f < 0 || f > 3 ? 0 : f; }
+/* where a desktop point shows on the screen (for the pointer) */
+static void to_screen(int x, int y, int *sx, int *sy) { *sx = (x - vx) * zoom + zoom / 2; *sy = (y - vy) * zoom + zoom / 2; }
+
 void gfx_present(void) {
-    if (fb_pitch == (uint32_t)gfx_w * 4) memcpy32(fb, back, gfx_w * gfx_h);
-    else for (int y = 0; y < gfx_h; y++) memcpy32((uint32_t *)((uint8_t *)fb + y * fb_pitch), &back[y * gfx_w], gfx_w);
+    if (zoom == 1 && !filter) {
+        if (fb_pitch == (uint32_t)gfx_w * 4) memcpy32(fb, back, gfx_w * gfx_h);
+        else for (int y = 0; y < gfx_h; y++) memcpy32(fb_row(y), &back[y * gfx_w], gfx_w);
+        return;
+    }
+    if (zoom > 1) view_at(cur_x, cur_y, &vx, &vy);
+    else vx = vy = 0;
+    for (int y = 0; y < gfx_h; y++) {
+        uint32_t *d = fb_row(y);
+        if (y % zoom && y) { memcpy32(d, fb_row(y - 1), gfx_w); continue; }   /* the same source row again */
+        const uint32_t *s = &back[(vy + y / zoom) * gfx_w + vx];
+        if (zoom == 1) for (int x = 0; x < gfx_w; x++) d[x] = filt(s[x]);
+        else for (int x = 0, i = 0; x < gfx_w; i++) { uint32_t c = filt(s[i]); for (int k = 0; k < zoom && x < gfx_w; k++) d[x++] = c; }
+    }
 }
 
 /* Copy just one rectangle of the back buffer to the screen. */
 void gfx_present_rect(int x, int y, int w, int h) {
+    if (zoom > 1) { gfx_present(); return; }                   /* magnified: the whole view */
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > gfx_w) w = gfx_w - x;
     if (y + h > gfx_h) h = gfx_h - y;
     if (w <= 0 || h <= 0) return;
-    for (int j = y; j < y + h; j++) memcpy32((uint32_t *)((uint8_t *)fb + j * fb_pitch) + x, &back[j * gfx_w + x], w);
+    if (filter) { for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) fb_row(j)[i] = filt(back[j * gfx_w + i]); return; }
+    for (int j = y; j < y + h; j++) memcpy32(fb_row(j) + x, &back[j * gfx_w + x], w);
 }
 
 /* ---------- mouse cursor (drawn straight onto the screen) ---------- */
@@ -278,7 +354,6 @@ static const char *cursor_img[19] = {
     "X.....XXXXX", "X..X..X    ", "X.X X..X   ", "XX  X..X   ", "X    X..X  ",
     "     X..X  ", "      X..X ", "      XXX  ", "           ",
 };
-static int cur_x = -100, cur_y = -100;
 
 /* Pointer shapes: 0 arrow, 1 left-right, 2 up-down, 3 diagonal \, 4 diagonal / (window edges).
  * Each is a 19x19 grid (0 = see-through, 1 = black, 2 = white) with a "hot spot". */
@@ -318,24 +393,32 @@ static void build_shapes(void) {
     shapes_ready = 1;
 }
 
+/* The pointer is drawn straight on the screen, zoom times bigger when magnified;
+ * where it was painted is remembered so the picture under it can be put back. */
+static int pc_x = -100, pc_y = -100, pc_scale = 1, pc_shape;
 static void restore_under_cursor(void) {
-    int ox = cur_x - shape_hot[cur_shape][0], oy = cur_y - shape_hot[cur_shape][1];
-    for (int j = 0; j < 19; j++)
-        for (int i = 0; i < 19; i++) {
-            int x = ox + i, y = oy + j;
-            if (x >= 0 && x < gfx_w && y >= 0 && y < gfx_h)
-                ((uint32_t *)((uint8_t *)fb + y * fb_pitch))[x] = back[y * gfx_w + x];
+    int n = 19 * pc_scale, ox = pc_x - shape_hot[pc_shape][0] * pc_scale, oy = pc_y - shape_hot[pc_shape][1] * pc_scale;
+    for (int j = 0; j < n; j++) {
+        int y = oy + j;
+        if (y < 0 || y >= gfx_h) continue;
+        for (int i = 0; i < n; i++) {
+            int x = ox + i;
+            if (x >= 0 && x < gfx_w) fb_row(y)[x] = (zoom == 1 && !filter) ? back[y * gfx_w + x] : screen_at(x, y);
         }
+    }
 }
 static void paint_cursor(void) {
     if (!shapes_ready) build_shapes();
-    int ox = cur_x - shape_hot[cur_shape][0], oy = cur_y - shape_hot[cur_shape][1];
-    for (int j = 0; j < 19; j++)
-        for (int i = 0; i < 19; i++) {
-            uint8_t p = shape_px[cur_shape][j][i];
+    to_screen(cur_x, cur_y, &pc_x, &pc_y);
+    if (zoom == 1) { pc_x = cur_x; pc_y = cur_y; }
+    pc_scale = zoom; pc_shape = cur_shape;
+    int z = zoom, ox = pc_x - shape_hot[cur_shape][0] * z, oy = pc_y - shape_hot[cur_shape][1] * z;
+    for (int j = 0; j < 19 * z; j++)
+        for (int i = 0; i < 19 * z; i++) {
+            uint8_t p = shape_px[cur_shape][j / z][i / z];
             int x = ox + i, y = oy + j;
             if (!p || x < 0 || x >= gfx_w || y < 0 || y >= gfx_h) continue;
-            ((uint32_t *)((uint8_t *)fb + y * fb_pitch))[x] = p == 1 ? 0x000000 : 0xFFFFFF;
+            fb_row(y)[x] = p == 1 ? 0x000000 : 0xFFFFFF;
         }
 }
 /* Change the pointer's shape (0 arrow, 1 <->, 2 up-down, 3 \, 4 /). */
@@ -344,7 +427,14 @@ void gfx_cursor_shape(int shape) {
     restore_under_cursor(); cur_shape = shape; paint_cursor();
 }
 /* Move the cursor without redrawing anything else. */
-void gfx_cursor_move(int x, int y) { restore_under_cursor(); cur_x = x; cur_y = y; paint_cursor(); }
+void gfx_cursor_move(int x, int y) {
+    restore_under_cursor(); cur_x = x; cur_y = y;
+    if (zoom > 1) {                                            /* the view follows the pointer */
+        int nx, ny; view_at(x, y, &nx, &ny);
+        if (nx != vx || ny != vy) gfx_present();
+    }
+    paint_cursor();
+}
 /* After gfx_present() the cursor was overwritten; put it back. */
 void gfx_cursor_redraw(void) { paint_cursor(); }
 
