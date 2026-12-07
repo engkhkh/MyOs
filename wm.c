@@ -407,7 +407,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 3.8", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 3.9", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -447,7 +447,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 3.8  -  Password ZIPs", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 3.9  -  Search in File Explorer", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -1104,6 +1104,62 @@ static int ex_in_bin;                          /* Explorer is showing the Recycl
 static char ex_disp[EX_MAX][FS_NAME_MAX];      /* in the bin: the original names ... */
 static char ex_from[EX_MAX][FS_PATH_MAX];      /* ... and where they came from */
 static const char *ex_name(int i) { return ex_in_bin ? ex_disp[i] : ex_list[i].name; }
+/* ---------- search (3.9): the box at the right of the address bar ----------
+   While a search is on, ex_list holds the matches from this folder and every folder
+   below it, and ex_from[i] their full paths. */
+static char ex_q[64];                          /* what is being searched for */
+static int ex_searching, ex_sfocus;            /* results are showing / the box has the keyboard */
+static int ex_scount;                          /* how many matched (may be more than shown) */
+struct sent { struct fs_entry e; char path[FS_PATH_MAX]; };
+#define SCACHE_MAX 3000
+static struct sent *scache;                    /* everything below ex_path, read once per change */
+static int scache_n;
+static uint32_t scache_gen = 0xFFFFFFFF;
+static char scache_root[FS_PATH_MAX];
+static char low_(char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int glob_ci(const char *p, const char *t) {             /* * and ? like Windows */
+    if (!*p) return !*t;
+    if (*p == '*') { for (;;) { if (glob_ci(p + 1, t)) return 1; if (!*t) return 0; t++; } }
+    if (!*t) return 0;
+    if (*p != '?' && low_(*p) != low_(*t)) return 0;
+    return glob_ci(p + 1, t + 1);
+}
+static int name_matches(const char *name, const char *q) {
+    for (const char *c = q; *c; c++) if (*c == '*' || *c == '?') return glob_ci(q, name);
+    for (; *name; name++) {                                    /* otherwise: contains it, any case */
+        int k = 0;
+        while (q[k] && low_(name[k]) == low_(q[k])) k++;
+        if (!q[k]) return 1;
+    }
+    return 0;
+}
+static void scache_walk(const char *dir, int depth) {
+    if (depth > 8 || scache_n >= SCACHE_MAX) return;
+    struct fs_entry *l = kmalloc(sizeof(struct fs_entry) * 256);
+    if (!l) return;
+    int n = fs_list(dir, l, 256);
+    for (int i = 0; i < n && scache_n < SCACHE_MAX; i++) {
+        if (l[i].name[0] == '$' || !kstrcmp(l[i].name, ".") || !kstrcmp(l[i].name, "..")) continue;
+        struct sent *e = &scache[scache_n++];
+        e->e = l[i]; path_resolve(dir, l[i].name, e->path);
+        if (l[i].is_dir) { char sub[FS_PATH_MAX]; kcpy(sub, e->path, FS_PATH_MAX); scache_walk(sub, depth + 1); }
+    }
+    kfree(l);
+}
+static int ex_search_fill(const char *root) {
+    if (!scache) scache = kmalloc(sizeof(struct sent) * SCACHE_MAX);
+    if (!scache) return 0;
+    if (scache_gen != fs_generation || kstrcmp(scache_root, root)) {
+        scache_n = 0; scache_walk(root, 0); scache_gen = fs_generation; kcpy(scache_root, root, FS_PATH_MAX);
+    }
+    int k = 0; ex_scount = 0;
+    for (int i = 0; i < scache_n; i++)
+        if (name_matches(scache[i].e.name, ex_q)) {
+            ex_scount++;
+            if (k < EX_MAX) { ex_list[k] = scache[i].e; kcpy(ex_from[k], scache[i].path, FS_PATH_MAX); k++; }
+        }
+    return k;
+}
 static int same_ci(const char *a, const char *b) {
     while (*a && *b) { char x = *a, y = *b; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; if (x != y) return 0; a++; b++; }
     return !*a && !*b;
@@ -1242,6 +1298,7 @@ static void ex_refresh(void) {
     for (int i = 0; i < ex_n; i++) if (ex_mark[i] && i != ex_sel) kcpy(keep[nkeep++], ex_list[i].name, FS_NAME_MAX);
     if (ex_sel >= 0 && ex_sel < ex_n) kcpy(focus, ex_list[ex_sel].name, FS_NAME_MAX);
     ex_unmark();
+    if (ex_searching) { ex_in_bin = 0; ex_n = fs_mounted() ? ex_search_fill(ex_path) : 0; goto keep_sel; }
     ex_n = fs_mounted() ? fs_list(ex_path, ex_list, EX_MAX) : 0;
     if (ex_n < 0) { kcpy(ex_path, "/", FS_PATH_MAX); ex_n = fs_list(ex_path, ex_list, EX_MAX); if (ex_n < 0) ex_n = 0; }
     ex_in_bin = same_ci(ex_path, BIN);
@@ -1260,6 +1317,7 @@ static void ex_refresh(void) {
         k++;
     }
     ex_n = k;
+keep_sel:
     if (ex_sel >= ex_n) ex_sel = ex_n - 1;
     for (int j = 0; j < nkeep; j++)
         for (int i = 0; i < ex_n; i++) if (!kstrcmp(ex_list[i].name, keep[j])) { ex_mark[i] = 1; break; }
@@ -1287,9 +1345,22 @@ static void ex_go(const char *path) {
     if (!fs_canonical(path, ex_path)) kcpy(ex_path, path, FS_PATH_MAX);
     ex_sel = -1; ex_scroll = 0; ex_iscroll = 0; ex_status[0] = 0; ex_renaming = 0; ex_confirm = 0; ex_pw = 0;
     ex_n = 0; ex_unmark(); ex_anchor = -1;
+    ex_q[0] = 0; ex_searching = 0; ex_sfocus = 0;              /* a new folder ends the search */
     ex_refresh();
 }
-static void ex_child(int i, char *out) { path_resolve(ex_path, ex_list[i].name, out); }
+static void ex_child(int i, char *out) {
+    if (ex_searching) kcpy(out, ex_from[i], FS_PATH_MAX);
+    else path_resolve(ex_path, ex_list[i].name, out);
+}
+/* the search box changed: show the new matches (an empty box goes back to the folder) */
+static void ex_search_run(void) {
+    ex_searching = ex_q[0] != 0;
+    ex_sel = -1; ex_scroll = 0; ex_iscroll = 0; ex_renaming = 0; ex_confirm = 0; ex_status[0] = 0;
+    ex_n = 0; ex_unmark(); ex_anchor = -1;
+    ex_refresh();
+    dirty = 1;
+}
+static void ex_search_end(void) { ex_q[0] = 0; ex_sfocus = 0; ex_search_run(); }
 static void ex_say(const char *a, const char *b) { char *q = cat(ex_status, a); if (b) { char t[48]; kcpy(t, b, 48); cat(q, t); } }
 
 static void run_program(const char *path);
@@ -1388,7 +1459,10 @@ static void ex_open(int i) {
     if (ex_list[i].is_dir) ex_go(p);
     else open_path(p, 0);
 }
-static void ex_up(void) { char p[FS_PATH_MAX]; path_resolve(ex_path, "..", p); ex_go(p); }
+static void ex_up(void) {
+    if (ex_searching) { ex_search_end(); return; }            /* Up from the results: back to the folder */
+    char p[FS_PATH_MAX]; path_resolve(ex_path, "..", p); ex_go(p);
+}
 
 static void ex_new(int folder) {
     if (!fs_mounted()) return;
@@ -1573,7 +1647,7 @@ static void ex_rename_commit(void) {
     char p[FS_PATH_MAX], np[FS_PATH_MAX], name[FS_NAME_MAX];
     ex_child(ex_sel, p);
     kcpy(name, ex_rename_buf, FS_NAME_MAX);
-    path_resolve(ex_path, name, np);
+    { char dir[FS_PATH_MAX]; path_resolve(p, "..", dir); path_resolve(dir, name, np); }
     int exists = fs_stat(np, 0) != 0;
     int ok = !exists && fs_rename(p, name);
     for (int i = 0; ok && i < ex_nclip; i++) if (!kstrcmp(ex_clip[i], p)) kcpy(ex_clip[i], np, FS_PATH_MAX);
@@ -1706,7 +1780,7 @@ static void ex_props_open(int folder_itself) {
         if (ex_in_bin) {
             char dir[FS_PATH_MAX]; path_resolve(ex_from[i], "..", dir); path_display(dir, show); show[47] = 0;
             props_add("Location", "Recycle Bin"); props_add("Deleted from", show);
-        } else { path_display(ex_path, show); show[47] = 0; props_add("Location", show); }
+        } else { char dir[FS_PATH_MAX]; path_resolve(p, "..", dir); path_display(dir, show); show[47] = 0; props_add("Location", show); }
         if (e->is_dir) { uint32_t bytes = 0; int files = 0, dirs = 0; tree_stat(p, 0, &bytes, &files, &dirs); props_contents(b, bytes, files, dirs); }
         else { size_text(b, e->size); if (e->size >= 1024) { char *q = b + kstrlen_(b); q = cat(q, "  ("); q = utoa(q, e->size); cat(q, " bytes)"); } }
         props_add(e->is_dir ? "Contains" : "Size", b);
@@ -1764,6 +1838,7 @@ static const char *ex_blabel(int b) {
 }
 static int ex_bdim(int b) {
     if (ex_in_bin) return ((b == 1 || b == 4) && ex_sel < 0) || ((b == 2 || b == 3) && !ex_n) || (b == 0 && 0);
+    if (ex_searching && (b == 1 || b == 2 || b == 6)) return 1;   /* results are from many folders */
     return (b == 6 && !ex_nclip) || ((b == 3 || b == 4 || b == 5 || b == 7) && ex_sel < 0);
 }
 
@@ -1887,6 +1962,16 @@ static void draw_tiles(int x, int y, int w, int h) {
             char l1[64], l2[64];
             two_lines(ex_name(i), (TILE_W - 8) / 8, l1, l2);
             uint32_t col = is_cut ? C_MUTED : C_TEXT;
+            if (ex_searching) {                                /* a result: its name, then the folder it is in */
+                char dir[FS_PATH_MAX]; path_resolve(ex_from[i], "..", dir);
+                const char *f = dir[1] ? base_name(dir) : "C:";
+                int per = (TILE_W - 8) / 8, k = 0, n = utf8_count(f, 0, kstrlen_(f));
+                if (n > per) { k = utf8_skip(f, kstrlen_(f), 0, per - 2); kcpy(l2, f, k + 1); cat(l2 + k, ".."); }
+                else kcpy(l2, f, 64);
+                gfx_text(tx + (TILE_W - text_cells(l1) * 8) / 2, ny, l1, col, 0);
+                gfx_text(tx + (TILE_W - text_cells(l2) * 8) / 2, ny + 16, l2, C_MUTED, 0);
+                continue;
+            }
             gfx_text(tx + (TILE_W - text_cells(l1) * 8) / 2, ny, l1, col, 0);
             if (l2[0]) gfx_text(tx + (TILE_W - text_cells(l2) * 8) / 2, ny + 16, l2, col, 0);
         }
@@ -1927,7 +2012,26 @@ static void draw_explorer(int x, int y, int w, int h) {
     char d[FS_PATH_MAX];
     if (ex_in_bin) kcpy(d, "Recycle Bin", FS_PATH_MAX); else path_display(ex_path, d);
     gfx_text(x + 8, y + 42, "Address", C_MUTED, 0);
-    textbox(x + 72, y + 38, w - 80, d, 0);
+    int sw = w >= 560 ? 210 : 0;                               /* the search box (hidden in a very narrow window) */
+    textbox(x + 72, y + 38, w - 80 - (sw ? sw + 8 : 0), d, 0);
+    if (sw && !ex_in_bin) {
+        int sx = x + w - 8 - sw;
+        textbox(sx, y + 38, sw, ex_q, ex_sfocus);
+        if (!ex_q[0] && !ex_sfocus) {                          /* "Search Docs" */
+            char ph[40], *q = cat(ph, "Search "); kcpy(q, ex_path[1] ? base_name(ex_path) : "C:", 24);
+            ph[sw / 8 - 3] = 0;
+            gfx_text(sx + 8, y + 42, ph, 0x9CA3AF, 0);
+        }
+        if (ex_q[0]) {                                         /* x clears it */
+            int cx = sx + sw - 20;
+            if (hover_key == 1131) gfx_rfill(cx - 2, y + 40, 18, 18, 9, 0xE5E7EB);
+            gfx_text(cx + 3, y + 42, "x", C_MUTED, 1);
+        } else {                                               /* a small magnifying glass */
+            int cx = sx + sw - 18, cy = y + 47;
+            gfx_circle(cx, cy - 1, 5, 0x6B7280, 1); gfx_circle(cx, cy - 1, 3, C_WHITE, 1);
+            for (int t = 0; t < 5; t++) { gfx_pixel(cx + 4 + t, cy + 3 + t, 0x6B7280); gfx_pixel(cx + 5 + t, cy + 3 + t, 0x6B7280); }
+        }
+    }
     gfx_fill(x, y + 68, w, 1, 0xD1D5DB);
     if (cfg.explorer_view) { draw_tiles(x, y, w, h); goto bottom; }
     /* column headers */
@@ -1935,6 +2039,7 @@ static void draw_explorer(int x, int y, int w, int h) {
     gfx_fill(x, hy, w, 32, C_WHITE);
     gfx_text(x + 40, hy + 9, "Name", C_MUTED, 1);
     if (ex_in_bin) gfx_text(x + w - 260, hy + 9, "Original location", C_MUTED, 1);
+    else if (ex_searching) { gfx_text(x + w - 330, hy + 9, "Folder", C_MUTED, 1); gfx_text(x + w - 140, hy + 9, "Size", C_MUTED, 1); }
     else {
         gfx_text(x + w - 230, hy + 9, "Size", C_MUTED, 1);
         gfx_text(x + w - 140, hy + 9, "Modified", C_MUTED, 1);
@@ -1944,7 +2049,7 @@ static void draw_explorer(int x, int y, int w, int h) {
     gfx_fill(x, y + EX_TOP - 1, w, lh + 1, C_WHITE);
     if (ex_sel >= 0 && !band_on) { if (ex_sel < ex_scroll) ex_scroll = ex_sel; if (ex_sel >= ex_scroll + rows) ex_scroll = ex_sel - rows + 1; }
     if (!fs_mounted()) gfx_text(x + 40, y + EX_TOP + 10, "No FAT32 disk attached.", C_MUTED, 0);
-    else if (!ex_n) gfx_text(x + 40, y + EX_TOP + 10, ex_in_bin ? "The Recycle Bin is empty." : "This folder is empty.", C_MUTED, 0);
+    else if (!ex_n) gfx_text(x + 40, y + EX_TOP + 10, ex_searching ? "No items match your search." : ex_in_bin ? "The Recycle Bin is empty." : "This folder is empty.", C_MUTED, 0);
     for (int r = 0; r < rows && ex_scroll + r < ex_n; r++) {
         int i = ex_scroll + r, ry = y + EX_TOP + r * EX_ROW;
         struct fs_entry *e = &ex_list[i];
@@ -1956,12 +2061,19 @@ static void draw_explorer(int x, int y, int w, int h) {
         if (i == ex_sel && ex_renaming) {
             textbox(x + 36, ry - 1, w - 280, ex_rename_buf, 1);
         } else {
-            char nm[40]; kcpy(nm, ex_name(i), (w - 280) / 8 < 39 ? (w - 280) / 8 : 39);
+            int room = (w - (ex_searching ? 380 : 280)) / 8;
+            char nm[40]; kcpy(nm, ex_name(i), room < 39 ? room : 39);
             gfx_text(x + 40, ry + 3, nm, is_cut ? C_MUTED : C_TEXT, 0);
         }
         if (ex_in_bin) {                                       /* where it was deleted from */
             char dir[FS_PATH_MAX], show[FS_PATH_MAX]; path_resolve(ex_from[i], "..", dir); path_display(dir, show);
             show[31] = 0; gfx_text(x + w - 260, ry + 3, show, C_MUTED, 0);
+            continue;
+        }
+        if (ex_searching) {                                    /* which folder it is in */
+            char dir[FS_PATH_MAX], show[FS_PATH_MAX], b[24]; path_resolve(ex_from[i], "..", dir); path_display(dir, show);
+            show[22] = 0; gfx_text(x + w - 330, ry + 3, show, C_MUTED, 0);
+            if (!e->is_dir) { size_text(b, e->size); gfx_text(x + w - 140, ry + 3, b, C_MUTED, 0); }
             continue;
         }
         char b[24];
@@ -2030,8 +2142,18 @@ bottom:
         button(x + w - 86, hy2 + 1, 76, "Cancel", hover_key == 1111);
     }
     gfx_fill(x, y + h - 22, w, 22, 0xF3F4F6);
-    char st[200], *p = cat(st, "  "); p = utoa(p, ex_n); p = cat(p, ex_n == 1 ? " item" : " items"); if (ex_in_bin) p = cat(p, " in the Recycle Bin");
+    char st[200], *p = cat(st, "  ");
+    if (ex_searching) {                                        /* "12 results for "ex" in Docs" */
+        char qq[24]; kcpy(qq, ex_q, 24);
+        p = utoa(p, ex_scount); p = cat(p, ex_scount == 1 ? " result for \"" : " results for \""); p = cat(p, qq); p = cat(p, "\"");
+        if (ex_scount > ex_n) { p = cat(p, " (first "); p = utoa(p, ex_n); p = cat(p, ")"); }
+    } else { p = utoa(p, ex_n); p = cat(p, ex_n == 1 ? " item" : " items"); }
+    if (ex_in_bin) p = cat(p, " in the Recycle Bin");
     if (nsel > 1) { p = cat(p, "   |   "); p = utoa(p, nsel); p = cat(p, " selected"); }
+    else if (ex_searching && ex_sel >= 0 && !ex_status[0]) {
+        char dir[FS_PATH_MAX], show[FS_PATH_MAX]; path_resolve(ex_from[ex_sel], "..", dir); path_display(dir, show); show[40] = 0;
+        p = cat(p, "   |   In "); p = cat(p, show);
+    }
     else if (ex_in_bin && ex_sel >= 0 && !ex_status[0]) {
         char dir[FS_PATH_MAX], show[FS_PATH_MAX]; path_resolve(ex_from[ex_sel], "..", dir); path_display(dir, show); show[40] = 0;
         p = cat(p, "   |   From "); p = cat(p, show);
@@ -2063,6 +2185,8 @@ static int explorer_hover(int lx, int ly, int w, int h) {
     }
     if (ly >= 6 && ly < 30)
         for (int b = 0; b < ex_nbtn(); b++) if (lx >= ex_bx(b) && lx < ex_bx(b) + ex_bw(b)) return 1100 + b;
+    if (w >= 560 && !ex_in_bin && ly >= 38 && ly < 62 && lx >= w - 218 && lx < w - 8)
+        return ex_q[0] && lx >= w - 30 ? 1131 : 1130;           /* the search box / its x */
     if (cfg.explorer_view) { int t = tile_at(lx, ly, w, h); return t >= 0 ? 1200 + t : -1; }
     int rows = (h - EX_TOP - 22) / EX_ROW;
     if (ly >= EX_TOP && lx < w && ly < EX_TOP + rows * EX_ROW) {
@@ -2088,6 +2212,9 @@ static void explorer_click(int lx, int ly, int w, int h) {
         return;
     }
     if (ex_renaming && hv != 1200 + ex_sel) ex_rename_commit();   /* clicking elsewhere finishes renaming */
+    if (hv == 1130) { ex_sfocus = 1; return; }
+    if (hv == 1131) { ex_search_end(); ex_sfocus = 1; return; }
+    ex_sfocus = 0;
     if (ex_in_bin && hv >= 1100 && hv < 1100 + BIN_BTNS) { explorer_click_button(hv); return; }
     explorer_click_rest(hv, lx, ly, w, h);
 }
@@ -2192,6 +2319,15 @@ static void explorer_key(int k) {
         else if (field_key(ex_pw_buf, sizeof ex_pw_buf, k)) ex_pw_wrong = 0;
         return;
     }
+    if (ex_sfocus) {                                           /* typing in the search box */
+        if (k == KEY_ESC) { if (ex_q[0]) ex_search_end(); ex_sfocus = 0; }
+        else if (k == '\n' || k == KEY_DOWN) { ex_sfocus = 0; if (ex_n) ex_only(0); }
+        else if (k == KEY_CTRL('f') || k == KEY_F3) { }
+        else if (field_key(ex_q, sizeof ex_q, k)) ex_search_run();
+        return;
+    }
+    if ((k == KEY_CTRL('f') || k == KEY_F3) && !ex_in_bin) { ex_sfocus = 1; return; }
+    if (k == KEY_ESC && ex_searching && !ex_renaming) { ex_search_end(); return; }
     if (ex_confirm) {
         if (k == '\n' || k == 'y' || k == 'Y') ex_delete_now();
         else if (k == KEY_ESC || k == 'n' || k == 'N') { ex_confirm = 0; ex_say("Delete cancelled", 0); }
@@ -2243,8 +2379,8 @@ nav:
     else if (k == KEY_F2) ex_rename_start();
     else if (k == KEY_CTRL('c')) ex_copy(0);
     else if (k == KEY_CTRL('x')) ex_copy(1);
-    else if (k == KEY_CTRL('v')) ex_paste();
-    else if (k == KEY_CTRL('n')) ex_new(1);
+    else if (k == KEY_CTRL('v')) { if (ex_searching) ex_say("Open a folder to paste into it", 0); else ex_paste(); }
+    else if (k == KEY_CTRL('n')) { if (!ex_searching) ex_new(1); }
     else if (k == KEY_CTRL('e')) { cfg.explorer_view = !cfg.explorer_view; settings_save(); }
     else if (k == KEY_ALTENTER) ex_props_open(ex_sel < 0);
     else if (k > ' ' && k < 127 && ex_n) {                     /* type a name to jump to it */
@@ -3560,7 +3696,7 @@ static int dd_target(char *label, char *dest) {
         int j = hover_key - 1200;
         int ctrl = kbd_ctrl_down();
         if (j >= 0 && j < ex_n && ex_list[j].is_dir) {
-            path_resolve(ex_path, ex_list[j].name, dest);
+            ex_child(j, dest);
             for (int k = 0; k < dd_n; k++) if (!kstrcmp(dest, dd_paths[k])) return 0;   /* onto itself */
             char *q = cat(label, ctrl ? "Copy to " : "Move to "); kcpy(q, ex_list[j].name, 24);
             return 1;
@@ -3638,7 +3774,7 @@ enum { M_OPEN = 1, M_NOTEPAD, M_CUT, M_COPY, M_PASTE_INTO, M_DELETE, M_RENAME, M
        M_N_UNDO, M_N_CUT, M_N_COPY, M_N_PASTE, M_N_ALL, M_N_FIND, M_T_PASTE,
        M_D_OPEN, M_D_CUT, M_D_COPY, M_D_PASTEINTO, M_D_DELETE, M_D_RENAME, M_D_PROPS,
        M_D_NEWFOLDER, M_D_NEWFILE, M_D_PASTE, M_D_ARRANGE,
-       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP, M_ZIPPW };
+       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP, M_ZIPPW, M_OPENLOC };
 
 /* paste the clipboard into another folder; File Explorer stays where it was */
 static void paste_into(const char *folder) {
@@ -3697,6 +3833,7 @@ static void explorer_menu_for(int item, int empty) {
         } else {
             menu_add("Open", M_OPEN, n > 1);
             if (!dir) menu_add("Open with Notepad", M_NOTEPAD, n > 1);
+            if (ex_searching) menu_add("Open file location", M_OPENLOC, n > 1);
             menu_add("", 0, 0);
             menu_add("Cut          Ctrl+X", M_CUT, 0);
             menu_add("Copy         Ctrl+C", M_COPY, 0);
@@ -3719,9 +3856,9 @@ static void explorer_menu_for(int item, int empty) {
             menu_add("Restore all", M_RESTOREALL, !ex_n);
             menu_add("Empty Recycle Bin", M_EMPTY, !ex_n);
         } else {
-            menu_add("New folder   Ctrl+N", M_NEWFOLDER, 0);
-            menu_add("New text file", M_NEWFILE, 0);
-            menu_add("Paste        Ctrl+V", M_PASTE, !ex_nclip);
+            menu_add("New folder   Ctrl+N", M_NEWFOLDER, ex_searching);
+            menu_add("New text file", M_NEWFILE, ex_searching);
+            menu_add("Paste        Ctrl+V", M_PASTE, !ex_nclip || ex_searching);
         }
         menu_add("", 0, 0);
         menu_add("Properties", M_FOLDERPROPS, 0);
@@ -3788,15 +3925,21 @@ static void menu_run(int id) {
     case M_CUT: ex_copy(1); break;
     case M_COPY: ex_copy(0); break;
     case M_PASTE_INTO: {                                       /* paste inside the folder that was clicked */
-        char keep[FS_PATH_MAX], name[FS_NAME_MAX]; kcpy(keep, ex_path, FS_PATH_MAX); kcpy(name, ex_list[ex_sel].name, FS_NAME_MAX);
-        path_resolve(keep, name, ex_path);
+        char keep[FS_PATH_MAX], name[FS_NAME_MAX], into[FS_PATH_MAX]; kcpy(keep, ex_path, FS_PATH_MAX); kcpy(name, ex_list[ex_sel].name, FS_NAME_MAX);
+        ex_child(ex_sel, into); kcpy(ex_path, into, FS_PATH_MAX);
+        int was_searching = ex_searching; ex_searching = 0;
         char msg[80]; ex_paste(); kcpy(msg, ex_status, 80);
-        kcpy(ex_path, keep, FS_PATH_MAX); ex_n = 0; ex_refresh(); ex_select_name(name);
+        kcpy(ex_path, keep, FS_PATH_MAX); ex_searching = was_searching; ex_n = 0; ex_refresh(); ex_select_name(name);
         ex_status[0] = 0; ex_say(msg, " (into ");
         { char *q = ex_status + kstrlen_(ex_status); q = cat(q, name); cat(q, ")"); }
         break; }
     case M_DELETE: ex_delete(); break;
     case M_ZIP: ex_zip(); break;
+    case M_OPENLOC: {                                          /* from a search result to its folder */
+        char p[FS_PATH_MAX], dir[FS_PATH_MAX], name[FS_NAME_MAX];
+        ex_child(ex_sel, p); path_resolve(p, "..", dir); kcpy(name, base_name(p), FS_NAME_MAX);
+        ex_go(dir); ex_select_name(name);
+        break; }
     case M_ZIPPW: ex_pw_clear(); ex_pw = 1; ex_confirm = 0; ex_status[0] = 0; break;
     case M_UNZIP: { char p[FS_PATH_MAX]; ex_child(ex_sel, p); zip_extract_here(p, 0); break; }
     case M_RENAME: ex_rename_start(); break;

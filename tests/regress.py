@@ -296,6 +296,7 @@ def boot1():
     zip_tests(vm)
     pwzip_tests(vm)
     access_tests(vm)
+    search_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -706,6 +707,41 @@ def pwzip_disk_checks():
                 why = str(e)
         check('pwzip', '%s made by MyOS is AES-256: opens in pyzipper only with the password, contents match' % path[1:], ok, why)
 
+def search_tests(vm):
+    """v3.9: searching in File Explorer - this folder and every folder below it, * and ? wildcards"""
+    focus_terminal(vm)
+    vm.cmd('explorer', 1.5)
+    for _ in range(4): vm.key('backspace'); time.sleep(0.3)      # up to C:
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('needle', 1.5)
+    vm.shot('158_search_results', 'v3.9 File Explorer: searching C: for "needle" finds files in folders below, with the folder each one is in')
+    vm.key('ret'); time.sleep(0.3); vm.key('ctrl-c'); time.sleep(0.3)
+    vm.key('esc'); time.sleep(1)                                 # back to C: itself
+    vm.key('ctrl-v'); time.sleep(1.5)                            # a copy of the first result, here in C:
+    vm.type('find', 0.3); vm.key('ret'); time.sleep(1)           # into C:\Find
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('hay', 1.5)
+    vm.key('ret'); time.sleep(0.3); vm.key('f2'); time.sleep(0.3)
+    vm.key(*['backspace'] * 4); vm.type('-found.txt\n', 1.5)    # rename a result: it stays in its own folder
+    vm.shot('159_search_renamed', 'v3.9 renaming a search result (hay.txt -> hay-found.txt in Find\\Other)')
+    vm.key('ctrl-f'); time.sleep(0.3); vm.key('esc'); time.sleep(0.5)     # Esc in the box clears it
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('*.txt', 1.5)
+    vm.shot('160_search_wildcard', 'v3.9 wildcards: *.txt in C:\\Find')
+    vm.key('ctrl-f'); time.sleep(0.3); vm.key('esc'); time.sleep(0.5)
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('needle.txt', 1.5)
+    vm.key('ret'); time.sleep(0.3); vm.key('compose'); time.sleep(0.6)
+    vm.key('down'); vm.key('down'); vm.key('down'); time.sleep(0.4)
+    vm.shot('161_search_menu', 'v3.9 right-click a result: "Open file location"')
+    vm.key('ret'); time.sleep(1.2)
+    vm.shot('162_search_location', 'v3.9 Open file location: the folder it is in, with the file selected')
+    vm.key('ctrl-n'); time.sleep(0.5); vm.key('ret'); time.sleep(0.8)    # proof of where we are: a new folder
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('zzzz', 1.2)
+    vm.shot('163_search_none', 'v3.9 nothing matches')
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def search_disk_checks():
+    check('search', 'Ctrl+C on a search result + Ctrl+V in C: copied the file', mexists('/needle-notes.txt') or mexists('/needle.txt'), '')
+    check('search', 'F2 on a search result renames it in its own folder', mexists('/Find/Other/hay-found.txt') and not mexists('/Find/Other/hay.txt') and not mexists('/Find/hay-found.txt'), '')
+    check('search', 'Open file location went to C:\\Find\\Deep\\Deeper (a new folder was made there)', mexists('/Find/Deep/Deeper/New folder'), '')
+
 def zip_disk_checks():
     import zipfile
     check('zip', 'unzip: a deflated file came out the same', mtype('/ziptest/Pack/readme.txt') == ZIP_TEXT.decode(), repr((mtype('/ziptest/Pack/readme.txt') or '')[:40]))
@@ -1060,6 +1096,7 @@ def boot1_disk():
 
     zip_disk_checks()
     pwzip_disk_checks()
+    search_disk_checks()
     boot1_bin_checks()
 
 def boot2():
@@ -1140,6 +1177,13 @@ def add_test_root():
     subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/revoked.txt', '::/System/revoked.txt'])
     make_test_zip()
     subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/ziptest.zip', '::/ziptest.zip'])
+    # v3.8: a folder tree to search in
+    for d in ('/Find', '/Find/Deep', '/Find/Deep/Deeper', '/Find/Other'):
+        subprocess.check_call(['mmd', '-i', IMG + '@@1M', '::' + d])
+    for path, text in (('/Find/needle-notes.txt', 'notes about the needle'), ('/Find/Deep/Deeper/needle.txt', 'found me'),
+                       ('/Find/Other/hay.txt', 'just hay')):
+        open(OUT + '/f.txt', 'w').write(text)
+        subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/f.txt', '::' + path])
     make_password_zips()
     for n in ('secret.zip', 'vault.zip', 'old.zip'):
         subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/' + n, '::/' + n])
