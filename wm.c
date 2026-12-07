@@ -10,6 +10,7 @@
 #include "kernel.h"
 #include "image.h"
 #include "text.h"
+#include "theme.h"
 
 /* ---------- colours ---------- */
 #define C_TASKBAR    0x101827
@@ -116,7 +117,9 @@ static void open_app(int app) {
     dirty = 1;
 }
 
+static int ex_ntabs = 1, ex_tab;                 /* File Explorer tabs (see ex_tab_new) */
 static void close_app(int app) {
+    if (app == APP_EXPLORER) { ex_ntabs = 1; ex_tab = 0; }      /* a new window starts with one tab */
     int i = 0;
     while (i < nwin && zorder[i] != app) i++;
     if (i == nwin) return;
@@ -407,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 3.9", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.0", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -447,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 3.9  -  Search in File Explorer", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.0  -  File Explorer tabs", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -1361,6 +1364,100 @@ static void ex_search_run(void) {
     dirty = 1;
 }
 static void ex_search_end(void) { ex_q[0] = 0; ex_sfocus = 0; ex_search_run(); }
+
+/* ---------- tabs (4.0): several folders in one File Explorer window ----------
+   The open tab lives in the usual ex_* variables; the others wait in ex_tabs[]. */
+#define EX_TABS 8
+struct ex_tab { char path[FS_PATH_MAX]; int sel, scroll, iscroll, searching; char q[64]; };
+static struct ex_tab ex_tabs[EX_TABS];
+/* ex_ntabs, ex_tab: declared near close_app */
+static void ex_tab_save(void) {
+    struct ex_tab *t = &ex_tabs[ex_tab];
+    kcpy(t->path, ex_path, FS_PATH_MAX); kcpy(t->q, ex_q, 64);
+    t->sel = ex_sel; t->scroll = ex_scroll; t->iscroll = ex_iscroll; t->searching = ex_searching;
+}
+static void ex_tab_load(int i) {
+    struct ex_tab *t = &ex_tabs[i];
+    ex_tab = i;
+    kcpy(ex_path, t->path, FS_PATH_MAX); kcpy(ex_q, t->q, 64); ex_searching = t->searching && ex_q[0];
+    ex_status[0] = 0; ex_renaming = 0; ex_confirm = 0; ex_pw = 0; ex_sfocus = 0;
+    ex_n = 0; ex_unmark(); ex_anchor = -1; ex_sel = -1;
+    ex_refresh();
+    if (t->sel >= 0 && t->sel < ex_n) { ex_sel = t->sel; ex_mark[ex_sel] = 1; }
+    ex_scroll = t->scroll; ex_iscroll = t->iscroll;
+    dirty = 1;
+}
+static void ex_tab_new(const char *path) {
+    if (ex_ntabs >= EX_TABS) { ex_say("8 tabs at most - close one first", 0); return; }
+    ex_tab_save();
+    ex_tab = ex_ntabs++;
+    ex_go(path);
+    ex_tab_save();
+    dirty = 1;
+}
+static void ex_tab_switch(int i) {
+    if (i < 0 || i >= ex_ntabs || i == ex_tab) return;
+    ex_tab_save(); ex_tab_load(i);
+}
+static void ex_tab_close(int i) {
+    if (ex_ntabs <= 1) { close_app(APP_EXPLORER); return; }   /* the last tab closes the window */
+    ex_tab_save();
+    for (int k = i; k < ex_ntabs - 1; k++) ex_tabs[k] = ex_tabs[k + 1];
+    ex_ntabs--;
+    if (i < ex_tab) ex_tab--;
+    else if (i == ex_tab) ex_tab_load(i < ex_ntabs ? i : ex_ntabs - 1);
+    dirty = 1;
+}
+/* a tab's label: the folder's name, "Recycle Bin", or what is being searched for */
+static void ex_tab_label(int i, char *out, int max) {
+    const char *path = i == ex_tab ? ex_path : ex_tabs[i].path;
+    int srch = i == ex_tab ? ex_searching : ex_tabs[i].searching;
+    const char *q = i == ex_tab ? ex_q : ex_tabs[i].q;
+    if (srch && q[0]) { char *p = cat(out, "Search: "); kcpy(p, q, max - 8); return; }
+    kcpy(out, same_ci(path, BIN) ? "Recycle Bin" : path[1] ? base_name(path) : "C:", max);
+}
+/* the tabs in the title bar: x from the window's left; the + after them */
+static int ex_tab_w(int ww) {
+    int avail = ww - 34 - 142 - 40, tw = avail / ex_ntabs;
+    return tw > 200 ? 200 : tw < 56 ? 56 : tw;
+}
+static int ex_tab_hit(int lx, int ly, int ww) {
+    if (ly < 5) return -1;
+    int tw = ex_tab_w(ww);
+    for (int i = 0; i < ex_ntabs; i++) {
+        int tx = 34 + i * tw;
+        if (lx >= tx && lx < tx + tw - 4) return lx >= tx + tw - 28 && ex_ntabs > 0 ? 1720 + i : 1700 + i;
+    }
+    int px = 34 + ex_ntabs * tw;
+    if (ex_ntabs < EX_TABS && lx >= px && lx < px + 28) return 1740;
+    return -1;
+}
+static void draw_ex_tabs(int x, int y, int w, int focused_) {
+    int tw = ex_tab_w(w);
+    uint32_t page = cfg.dark ? theme_dark_map(C_WHITE) : C_WHITE, ptext = cfg.dark ? theme_dark_map(C_TEXT) : C_TEXT;
+    uint32_t tc = focused_ ? C_WHITE : C_TEXT;
+    gfx_clip(x, y, w - 142, TITLE_H);
+    for (int i = 0; i < ex_ntabs; i++) {
+        int tx = x + 34 + i * tw, act = i == ex_tab;
+        if (act) gfx_rfill(tx, y + 5, tw - 4, TITLE_H + 6, 7, page);
+        else if (hover_key == 1700 + i || hover_key == 1720 + i) gfx_rfill(tx, y + 5, tw - 4, TITLE_H - 7, 7, focused_ ? C_ACCENT_HI : 0xD1D5DB);
+        else if (i + 1 != ex_tab && i + 1 < ex_ntabs) gfx_fill(tx + tw - 4, y + 10, 1, 14, focused_ ? 0x93C5FD : 0x9CA3AF);
+        char lab[64]; ex_tab_label(i, lab, sizeof lab);
+        int room = (tw - 40) / 8; if (room < 1) room = 1;
+        if (text_cells(lab) > room) { int k = utf8_skip(lab, kstrlen_(lab), 0, room > 2 ? room - 2 : room); lab[k] = 0; if (room > 2) cat(lab + k, ".."); }
+        gfx_text(tx + 10, y + 9, lab, act ? ptext : tc, act);
+        int cx = tx + tw - 24;                                  /* x: close this tab */
+        if (hover_key == 1720 + i) gfx_rfill(cx - 3, y + 9, 18, 16, 4, act ? (cfg.dark ? 0x374151 : 0xE5E7EB) : (focused_ ? 0x1D4ED8 : 0xC0C4CC));
+        uint32_t xc = act ? (cfg.dark ? 0xD1D5DB : 0x4B5563) : tc;
+        gfx_line(cx + 2, y + 13, cx + 9, y + 20, xc); gfx_line(cx + 9, y + 13, cx + 2, y + 20, xc);
+    }
+    if (ex_ntabs < EX_TABS) {                                  /* + : a new tab */
+        int px = x + 34 + ex_ntabs * tw;
+        if (hover_key == 1740) gfx_rfill(px, y + 6, 26, 20, 5, focused_ ? C_ACCENT_HI : 0xD1D5DB);
+        gfx_fill(px + 7, y + 15, 12, 2, tc); gfx_fill(px + 12, y + 10, 2, 12, tc);
+    }
+    gfx_noclip();
+}
 static void ex_say(const char *a, const char *b) { char *q = cat(ex_status, a); if (b) { char t[48]; kcpy(t, b, 48); cat(q, t); } }
 
 static void run_program(const char *path);
@@ -2327,6 +2424,10 @@ static void explorer_key(int k) {
         return;
     }
     if ((k == KEY_CTRL('f') || k == KEY_F3) && !ex_in_bin) { ex_sfocus = 1; return; }
+    if (k == KEY_CTRL('t')) { ex_tab_new("/"); return; }                  /* tabs */
+    if (k == KEY_CTRL('w')) { ex_tab_close(ex_tab); return; }
+    if (k == KEY_CTRL_TAB) { ex_tab_switch((ex_tab + 1) % ex_ntabs); return; }
+    if (k == KEY_CTRL_STAB) { ex_tab_switch((ex_tab + ex_ntabs - 1) % ex_ntabs); return; }
     if (k == KEY_ESC && ex_searching && !ex_renaming) { ex_search_end(); return; }
     if (ex_confirm) {
         if (k == '\n' || k == 'y' || k == 'Y') ex_delete_now();
@@ -2935,9 +3036,12 @@ static void draw_window(int app, int is_focused) {
     else if (app == APP_EXPLORER) { char *p = cat(title, ex_in_bin ? "Recycle Bin" : ex_path[1] ? base_name(ex_path) : "C:"); cat(p, " - File Explorer"); }
     else if (is_proc(app)) kcpy(title, tasks[proc_slot(app)].title, sizeof title);
     else kcpy(title, app_titles[app], sizeof title);
-    gfx_clip(x, y, w - (sizable ? 142 : 96), TITLE_H);
-    gfx_text(x + 34, y + 7, title, tc, 1);
-    gfx_noclip();
+    if (app == APP_EXPLORER) draw_ex_tabs(x, y, w, is_focused);
+    else {
+        gfx_clip(x, y, w - (sizable ? 142 : 96), TITLE_H);
+        gfx_text(x + 34, y + 7, title, tc, 1);
+        gfx_noclip();
+    }
     /* caption buttons: minimise, (maximise / restore), close */
     int bx = x + w - (sizable ? 138 : 92);
     if (hover_key == app * 4 + 1) gfx_fill(bx + 1, y + 1, 45, TITLE_H - 1, is_focused ? C_ACCENT_HI : 0xD1D5DB);
@@ -3774,7 +3878,7 @@ enum { M_OPEN = 1, M_NOTEPAD, M_CUT, M_COPY, M_PASTE_INTO, M_DELETE, M_RENAME, M
        M_N_UNDO, M_N_CUT, M_N_COPY, M_N_PASTE, M_N_ALL, M_N_FIND, M_T_PASTE,
        M_D_OPEN, M_D_CUT, M_D_COPY, M_D_PASTEINTO, M_D_DELETE, M_D_RENAME, M_D_PROPS,
        M_D_NEWFOLDER, M_D_NEWFILE, M_D_PASTE, M_D_ARRANGE,
-       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP, M_ZIPPW, M_OPENLOC };
+       M_WDESK0, M_WDESK1, M_WDESK2, M_WDESK3, M_WDESKNEW, M_ZIP, M_UNZIP, M_ZIPPW, M_OPENLOC, M_NEWTAB };
 
 /* paste the clipboard into another folder; File Explorer stays where it was */
 static void paste_into(const char *folder) {
@@ -3832,6 +3936,7 @@ static void explorer_menu_for(int item, int empty) {
             menu_add("Delete forever", M_DELFOREVER, 0);
         } else {
             menu_add("Open", M_OPEN, n > 1);
+            if (dir) menu_add("Open in new tab", M_NEWTAB, n > 1 || ex_ntabs >= EX_TABS);
             if (!dir) menu_add("Open with Notepad", M_NOTEPAD, n > 1);
             if (ex_searching) menu_add("Open file location", M_OPENLOC, n > 1);
             menu_add("", 0, 0);
@@ -3921,6 +4026,7 @@ static void menu_run(int id) {
     int a = menu_arg;
     switch (id) {
     case M_OPEN: ex_open(ex_sel); break;
+    case M_NEWTAB: { char p[FS_PATH_MAX]; ex_child(ex_sel, p); ex_tab_new(p); break; }
     case M_NOTEPAD: { char p[FS_PATH_MAX]; ex_child(ex_sel, p); wm_open_file(p); break; }
     case M_CUT: ex_copy(1); break;
     case M_COPY: ex_copy(0); break;
@@ -4074,6 +4180,7 @@ static int compute_hover(void) {
             if (r <= 46) return a * 4 + 2;
             if (win_resizable(a, 0, 0)) { if (r <= 92) return a * 4 + 3; if (r <= 138) return a * 4 + 1; }
             else if (r <= 92) return a * 4 + 1;
+            if (a == APP_EXPLORER) return ex_tab_hit(mx - w->x, my - w->y, w->w);
             return -1;
         }
         int lx = mx - w->x - 1, ly = my - w->y - TITLE_H, cw = w->w - 2, ch = w->h - TITLE_H - 1;
@@ -4155,6 +4262,12 @@ static void left_click(void) {
         struct window *w = &wins[a];
         if (my < w->y + TITLE_H) {
             if (hover_key == a * 4 + 3) { maximise(a, !(w->maxed || w->snapped)); return; }
+            if (a == APP_EXPLORER && hover_key >= 1700 && hover_key <= 1740) {    /* the tabs */
+                if (hover_key == 1740) ex_tab_new("/");
+                else if (hover_key >= 1720) ex_tab_close(hover_key - 1720);
+                else ex_tab_switch(hover_key - 1700);
+                dirty = 1; return;
+            }
             if (hover_key < 0 && win_resizable(a, 0, 0) && title_click_app == a && ticks - title_click_tick < TIMER_HZ / 2) {
                 title_click_app = -1; maximise(a, !(w->maxed || w->snapped)); return;   /* double-click the title */
             }

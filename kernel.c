@@ -132,6 +132,7 @@ static int decode(uint8_t sc) {
     if (sc == 0x3D) return KEY_F3;
     if (sc == 0x01) return KEY_ESC;
     if (sc == 0x53) return KEY_DEL;
+    if (ctrl && sc == 0x0F) return shift ? KEY_CTRL_STAB : KEY_CTRL_TAB;   /* Ctrl+Tab: tabs */
     char c = shift ? keymap_shift[sc] : keymap[sc];
     if (layout_ar && !ctrl && !alt) {                          /* Arabic letters */
         int cp = shift ? ar_keys_shift[sc] : ar_keys[sc];

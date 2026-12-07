@@ -92,6 +92,8 @@ void kfree(void *p);
 #define KEY_ZOOM_OUT   0x11D          /* Win+Minus */
 #define KEY_ZOOM_OFF   0x11E          /* Win+Esc: Magnifier off */
 #define KEY_FILTER     0x11F          /* Win+Ctrl+C: colour filter on / off */
+#define KEY_CTRL_TAB   0x120          /* Ctrl+Tab: next tab */
+#define KEY_CTRL_STAB  0x121          /* Ctrl+Shift+Tab: previous tab */
 #define KEY_UNI(cp)    (0x10000 | (cp))   /* a typed character beyond ASCII (Arabic) */
 #define KEY_IS_UNI(k)  ((k) & 0x10000)
 #define KEY_CP(k)      ((k) & 0xFFFF)

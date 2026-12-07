@@ -297,6 +297,7 @@ def boot1():
     pwzip_tests(vm)
     access_tests(vm)
     search_tests(vm)
+    tabs_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -454,7 +455,7 @@ def menu_tests(vm, x, y, w, cols):
     vm.shot('67_menu_item', 'v2.2 right-click on a file: Open, Open with Notepad, Cut, Copy, Delete, Rename, Properties')
     vm.click(ix + 40, iy + 104); time.sleep(0.5)                 # Copy
     rclick(vm, mx_, my_)
-    vm.click(mx_ + 40, my_ + 104); time.sleep(1.2)               # Paste into folder
+    vm.click(mx_ + 40, my_ + 130); time.sleep(1.2)               # Paste into folder (below "Open in new tab" since 4.0)
     vm.shot('68_paste_into', 'v2.2 "Paste into folder" on the Menu folder')
     rclick(vm, ix, iy)
     vm.click(ix + 40, iy + 261); time.sleep(0.8)                 # Properties (below the ZIP items since 3.6 / 3.8)
@@ -736,6 +737,50 @@ def search_tests(vm):
     vm.key('ctrl-f'); time.sleep(0.3); vm.type('zzzz', 1.2)
     vm.shot('163_search_none', 'v3.9 nothing matches')
     vm.key('alt-f4'); time.sleep(0.5)
+
+def ex_tab_x(x, w, n, i):
+    tw = max(56, min(200, (w - 34 - 142 - 40) // n))
+    return x + 34 + i * tw, tw
+
+def tabs_tests(vm):
+    """v4.0: tabs in File Explorer - Ctrl+T, the + button, Open in new tab, Ctrl+Tab, clicking tabs, x and Ctrl+W"""
+    focus_terminal(vm)
+    vm.cmd('explorer', 1.5)
+    for _ in range(4): vm.key('backspace'); time.sleep(0.3)
+    vm.type('find', 0.3); vm.key('ret'); time.sleep(0.8); vm.type('other', 0.3); vm.key('ret'); time.sleep(0.8)   # tab 1: Find\Other
+    vm.key('ctrl-t'); time.sleep(0.8)                                 # tab 2 starts at C:
+    vm.type('find', 0.3); vm.key('ret'); time.sleep(0.8); vm.type('deep', 0.3); vm.key('ret'); time.sleep(0.8)
+    vm.shot('164_tabs_two', 'v4.0 File Explorer tabs: Ctrl+T opened a second tab (Find\\Other and Find\\Deep)')
+    x, y, w = front_rect(vm)
+    tx, tw = ex_tab_x(x, w, 2, 0)
+    vm.click(tx + tw // 2 - 20, y + 18); time.sleep(0.8)              # back to the first tab
+    vm.key('ctrl-n'); time.sleep(0.5); vm.key('ret'); time.sleep(0.6)  # proof: a folder in Find\Other
+    vm.key('ctrl-tab'); time.sleep(0.8)                               # Ctrl+Tab: the next tab
+    vm.key('ctrl-n'); time.sleep(0.5); vm.key('ret'); time.sleep(0.6)  # ... in Find\Deep
+    vm.type('deeper', 0.4); vm.key('compose'); time.sleep(0.6)
+    vm.key('down'); vm.key('down'); time.sleep(0.3)                   # Open, then "Open in new tab"
+    vm.shot('165_tabs_menu', 'v4.0 right-click a folder: "Open in new tab"')
+    vm.key('ret'); time.sleep(1)
+    vm.key('ctrl-n'); time.sleep(0.5); vm.key('ret'); time.sleep(0.6)  # ... in Find\Deep\Deeper
+    vm.shot('166_tabs_three', 'v4.0 three tabs; the new one is open')
+    tx, tw = ex_tab_x(x, w, 3, 3)
+    vm.click(tx + 13, y + 16); time.sleep(0.8)                        # + : a fourth tab
+    vm.shot('167_tabs_plus', 'v4.0 the + button: a new tab at C:')
+    tx, tw = ex_tab_x(x, w, 4, 1)
+    vm.click(tx + tw - 24 + 5, y + 17); time.sleep(0.8)               # x on the second tab (Find\Deep)
+    vm.shot('168_tabs_closed', 'v4.0 x closes a tab (Find\\Deep is gone)')
+    vm.key('ctrl-w'); time.sleep(0.5); vm.key('ctrl-w'); time.sleep(0.5)
+    vm.shot('169_tabs_one', 'v4.0 Ctrl+W closes tabs; one is left')
+    fx, fy, fw = front_rect(vm)
+    one_left = (fx, fy, fw) == (x, y, w)
+    vm.key('ctrl-w'); time.sleep(0.8)
+    fx, fy, fw = front_rect(vm)
+    check('tabs', 'Ctrl+W on the last tab closes the window (it stayed open while tabs were left)', one_left and (fx, fy, fw) != (x, y, w), ((x, y, w), (fx, fy, fw)))
+
+def tabs_disk_checks():
+    check('tabs', 'clicking the first tab went back to Find\\Other (a new folder made there)', mexists('/Find/Other/New folder'), '')
+    check('tabs', 'Ctrl+Tab went to the second tab, Find\\Deep', mexists('/Find/Deep/New folder'), '')
+    check('tabs', '"Open in new tab" opened Find\\Deep\\Deeper', mexists('/Find/Deep/Deeper/New folder (2)'), '')
 
 def search_disk_checks():
     check('search', 'Ctrl+C on a search result + Ctrl+V in C: copied the file', mexists('/needle-notes.txt') or mexists('/needle.txt'), '')
@@ -1097,6 +1142,7 @@ def boot1_disk():
     zip_disk_checks()
     pwzip_disk_checks()
     search_disk_checks()
+    tabs_disk_checks()
     boot1_bin_checks()
 
 def boot2():
