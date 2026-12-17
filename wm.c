@@ -410,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 4.0", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.1", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -450,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 4.0  -  File Explorer tabs", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.1  -  Search inside files", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -1113,7 +1113,24 @@ static const char *ex_name(int i) { return ex_in_bin ? ex_disp[i] : ex_list[i].n
 static char ex_q[64];                          /* what is being searched for */
 static int ex_searching, ex_sfocus;            /* results are showing / the box has the keyboard */
 static int ex_scount;                          /* how many matched (may be more than shown) */
-struct sent { struct fs_entry e; char path[FS_PATH_MAX]; };
+struct sent { struct fs_entry e; char path[FS_PATH_MAX]; uint32_t toff, tlen; };   /* toff/tlen: its text in tpool */
+/* 4.1: the text of small text files is kept too, so a search finds words inside them */
+#define TPOOL_MAX (4u * 1024 * 1024)
+#define TFILE_MAX (256u * 1024)
+static char *tpool;
+static uint32_t tpool_n;
+static int ex_hit[EX_MAX];                     /* for each result: where its text matched (-1 = by name) */
+static int is_text_name(const char *n) {
+    static const char *const ext[] = { ".txt", ".md", ".ini", ".csv", ".log", ".html", ".htm", ".c", ".h", ".py", ".json", ".xml", ".css", ".js", ".bat", ".sh", 0 };
+    int ln = 0; while (n[ln]) ln++;
+    for (int i = 0; ext[i]; i++) {
+        int le = 0; while (ext[i][le]) le++;
+        if (ln <= le) continue;
+        int ok = 1; for (int k = 0; k < le && ok; k++) { char c = n[ln - le + k]; if (c >= 'A' && c <= 'Z') c += 32; ok = c == ext[i][k]; }
+        if (ok) return 1;
+    }
+    return 0;
+}
 #define SCACHE_MAX 3000
 static struct sent *scache;                    /* everything below ex_path, read once per change */
 static int scache_n;
@@ -1145,22 +1162,46 @@ static void scache_walk(const char *dir, int depth) {
         if (l[i].name[0] == '$' || !kstrcmp(l[i].name, ".") || !kstrcmp(l[i].name, "..")) continue;
         struct sent *e = &scache[scache_n++];
         e->e = l[i]; path_resolve(dir, l[i].name, e->path);
+        e->toff = e->tlen = 0;
+        if (!l[i].is_dir && tpool && l[i].size && l[i].size <= TFILE_MAX && tpool_n + l[i].size <= TPOOL_MAX && is_text_name(l[i].name)) {
+            int got = fs_read(e->path, tpool + tpool_n, l[i].size);
+            if (got > 0) { e->toff = tpool_n; e->tlen = (uint32_t)got; tpool_n += (uint32_t)got; }
+        }
         if (l[i].is_dir) { char sub[FS_PATH_MAX]; kcpy(sub, e->path, FS_PATH_MAX); scache_walk(sub, depth + 1); }
     }
     kfree(l);
 }
 static int ex_search_fill(const char *root) {
     if (!scache) scache = kmalloc(sizeof(struct sent) * SCACHE_MAX);
+    if (!tpool) tpool = kmalloc(TPOOL_MAX);
     if (!scache) return 0;
     if (scache_gen != fs_generation || kstrcmp(scache_root, root)) {
-        scache_n = 0; scache_walk(root, 0); scache_gen = fs_generation; kcpy(scache_root, root, FS_PATH_MAX);
+        scache_n = 0; tpool_n = 0; scache_walk(root, 0); scache_gen = fs_generation; kcpy(scache_root, root, FS_PATH_MAX);
     }
     int k = 0; ex_scount = 0;
-    for (int i = 0; i < scache_n; i++)
+    for (int i = 0; i < scache_n; i++)                         /* names first */
         if (name_matches(scache[i].e.name, ex_q)) {
             ex_scount++;
-            if (k < EX_MAX) { ex_list[k] = scache[i].e; kcpy(ex_from[k], scache[i].path, FS_PATH_MAX); k++; }
+            if (k < EX_MAX) { ex_list[k] = scache[i].e; kcpy(ex_from[k], scache[i].path, FS_PATH_MAX); ex_hit[k] = -1; k++; }
         }
+    int ql = 0, wild = 0;
+    for (; ex_q[ql]; ql++) if (ex_q[ql] == '*' || ex_q[ql] == '?') wild = 1;
+    if (wild || ql < 2) return k;
+    char q0 = low_(ex_q[0]);
+    for (int i = 0; i < scache_n; i++) {                       /* then the words inside text files */
+        struct sent *e = &scache[i];
+        if (!e->tlen || name_matches(e->e.name, ex_q)) continue;
+        const char *t = tpool + e->toff;
+        int at = -1;
+        for (uint32_t j = 0; j + (uint32_t)ql <= e->tlen && at < 0; j++) {
+            if (low_(t[j]) != q0) continue;
+            int m = 1; while (m < ql && low_(t[j + m]) == low_(ex_q[m])) m++;
+            if (m == ql) at = (int)(e->toff + j);
+        }
+        if (at < 0) continue;
+        ex_scount++;
+        if (k < EX_MAX) { ex_list[k] = e->e; kcpy(ex_from[k], e->path, FS_PATH_MAX); ex_hit[k] = at; k++; }
+    }
     return k;
 }
 static int same_ci(const char *a, const char *b) {
@@ -2247,6 +2288,18 @@ bottom:
     } else { p = utoa(p, ex_n); p = cat(p, ex_n == 1 ? " item" : " items"); }
     if (ex_in_bin) p = cat(p, " in the Recycle Bin");
     if (nsel > 1) { p = cat(p, "   |   "); p = utoa(p, nsel); p = cat(p, " selected"); }
+    else if (ex_searching && ex_sel >= 0 && !ex_status[0] && ex_hit[ex_sel] >= 0 && tpool) {
+        /* the line that matched: "...warm milk and the saffron..." */
+        int at = ex_hit[ex_sel], from = at, n = 0;
+        while (from > 0 && at - from < 24 && tpool[from - 1] != '\n' && tpool[from - 1] != 0) from--;
+        while (from < at && (tpool[from] & 0xC0) == 0x80) from++;     /* not in the middle of a character */
+        char snip[72]; p = cat(p, "   |   Contains: ");
+        if (from > 0 && tpool[from - 1] != '\n') { snip[n++] = '.'; snip[n++] = '.'; }
+        for (int i = from; n < 66 && tpool[i] && tpool[i] != '\n' && tpool[i] != '\r'; i++) snip[n++] = tpool[i] == '\t' ? ' ' : tpool[i];
+        while (n > 0 && (snip[n - 1] & 0xC0) == 0x80) n--;               /* no half character at the end */
+        if (n > 0 && (snip[n - 1] & 0xC0) == 0xC0) n--;
+        snip[n] = 0; p = cat(p, snip);
+    }
     else if (ex_searching && ex_sel >= 0 && !ex_status[0]) {
         char dir[FS_PATH_MAX], show[FS_PATH_MAX]; path_resolve(ex_from[ex_sel], "..", dir); path_display(dir, show); show[40] = 0;
         p = cat(p, "   |   In "); p = cat(p, show);

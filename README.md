@@ -66,7 +66,10 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   searches the open folder and every folder below it as you type - any part of a name, any
   case, or wildcards like `*.txt` and `photo?.png`. Results show the folder each one is in;
   open, copy, cut, delete or rename them right there, or right-click > **Open file location**.
-  Esc or the x goes back to the folder
+  Esc or the x goes back to the folder. **Since 4.1 it also looks inside text files**
+  (.txt, .md, .csv, .ini, .html, .c, .py and more, up to 256 KB each): files whose names
+  match come first, then files that contain the words, and the status bar shows the line
+  that matched
 - **ZIP files (3.6)**: right-click files or folders in File Explorer > **Compress to ZIP
   file** packs them into one .zip next to them (deflate compression, folders and long or
   Arabic names kept; the status bar says how much smaller it got). Double-click a .zip, or
@@ -390,5 +393,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 38. ✅ ZIPs with a password: AES-256 (Compress with password..., zip -p), opening AES and old ZipCrypto ZIPs
 39. ✅ Search in File Explorer: as-you-type, subfolders, wildcards, Open file location
 40. ✅ Tabs in File Explorer (Ctrl+T, +, Open in new tab, Ctrl+Tab, Ctrl+W)
-41. A GitHub Release with the ready-to-run zip
-42. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+41. ✅ Search inside text files (File Explorer search shows the matching line)
+42. A GitHub Release with the ready-to-run zip
+43. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

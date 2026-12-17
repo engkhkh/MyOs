@@ -298,6 +298,7 @@ def boot1():
     access_tests(vm)
     search_tests(vm)
     tabs_tests(vm)
+    content_search_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -707,6 +708,24 @@ def pwzip_disk_checks():
             except Exception as e:
                 why = str(e)
         check('pwzip', '%s made by MyOS is AES-256: opens in pyzipper only with the password, contents match' % path[1:], ok, why)
+
+RECIPE = 'Rice pudding\r\nMix the saffron with warm milk, then add the rice.\r\nBake for 20 minutes.\r\n'
+
+def content_search_tests(vm):
+    """v4.1: the search also finds words inside text files, and shows the line that matched"""
+    focus_terminal(vm)
+    vm.cmd('explorer', 1.5)
+    for _ in range(4): vm.key('backspace'); time.sleep(0.3)
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('saffron', 2)
+    vm.key('ret'); time.sleep(0.6)                                    # the first result, selected
+    vm.shot('170_search_inside', 'v4.1 searching for a word inside files: recipe.txt matches by its text; the status bar shows the line')
+    vm.key('ctrl-c'); time.sleep(0.3); vm.key('esc'); time.sleep(1); vm.key('ctrl-v'); time.sleep(1.5)
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('notes', 2)
+    vm.shot('171_search_names_first', 'v4.1 "notes": items named that come first, then text files that contain the word')
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def content_search_disk_checks():
+    check('search', 'a word inside a text file finds it (copied from the results: recipe.txt)', (mtype('/recipe.txt') or '') == RECIPE.replace('\r\n', '\n') or (mtype('/recipe.txt') or '') == RECIPE, repr((mtype('/recipe.txt') or '')[:30]))
 
 def search_tests(vm):
     """v3.9: searching in File Explorer - this folder and every folder below it, * and ? wildcards"""
@@ -1143,6 +1162,7 @@ def boot1_disk():
     pwzip_disk_checks()
     search_disk_checks()
     tabs_disk_checks()
+    content_search_disk_checks()
     boot1_bin_checks()
 
 def boot2():
@@ -1227,7 +1247,8 @@ def add_test_root():
     for d in ('/Find', '/Find/Deep', '/Find/Deep/Deeper', '/Find/Other'):
         subprocess.check_call(['mmd', '-i', IMG + '@@1M', '::' + d])
     for path, text in (('/Find/needle-notes.txt', 'notes about the needle'), ('/Find/Deep/Deeper/needle.txt', 'found me'),
-                       ('/Find/Other/hay.txt', 'just hay')):
+                       ('/Find/Other/hay.txt', 'just hay'),
+                       ('/Find/Other/recipe.txt', RECIPE)):
         open(OUT + '/f.txt', 'w').write(text)
         subprocess.check_call(['mcopy', '-o', '-i', IMG + '@@1M', OUT + '/f.txt', '::' + path])
     make_password_zips()

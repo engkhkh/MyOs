@@ -7,7 +7,7 @@ while True:
     i = 12; labels = []
     while q[i]: labels.append(q[i+1:i+1+q[i]]); i += 1 + q[i]
     name = b'.'.join(labels).lower(); qend = i + 5
-    ip = names.get(name)
+    ip = names.get(name) or ('10.0.2.2' if name.endswith(b'.myos.test') else None)   # ec., expired., other., ... for the https tests
     flags = 0x8180 if ip else 0x8183
     resp = q[:2] + struct.pack('>HHHHH', flags, 1, 1 if ip else 0, 0, 0) + q[12:qend]
     if ip:
