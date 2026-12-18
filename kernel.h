@@ -94,6 +94,8 @@ void kfree(void *p);
 #define KEY_FILTER     0x11F          /* Win+Ctrl+C: colour filter on / off */
 #define KEY_CTRL_TAB   0x120          /* Ctrl+Tab: next tab */
 #define KEY_CTRL_STAB  0x121          /* Ctrl+Shift+Tab: previous tab */
+#define KEY_MAG_FULL   0x122          /* Ctrl+Alt+F: Magnifier, full-screen view */
+#define KEY_MAG_LENS   0x123          /* Ctrl+Alt+L: Magnifier, lens view */
 #define KEY_UNI(cp)    (0x10000 | (cp))   /* a typed character beyond ASCII (Arabic) */
 #define KEY_IS_UNI(k)  ((k) & 0x10000)
 #define KEY_CP(k)      ((k) & 0xFFFF)
@@ -168,6 +170,8 @@ void gfx_cursor_redraw(void);
 void gfx_tint(int x, int y, int w, int h, uint32_t c, int amount);
 void gfx_set_zoom(int z);                  /* the Magnifier: 1 = off, 2..8 */
 int gfx_get_zoom(void);
+void gfx_set_lens(int on);                 /* Magnifier view: 0 full screen, 1 lens */
+int gfx_get_lens(void);
 void gfx_set_filter(int f);                /* colour filter: 0 off, 1 greyscale, 2 inverted, 3 high contrast */
 int gfx_get_filter(void);
 void gfx_cursor_shape(int shape);          /* 0 arrow, 1 <->, 2 up-down, 3 \\, 4 / */
@@ -325,6 +329,7 @@ void wm_init(void);
 void wm_mouse(int dx, int dy, int buttons);
 void wm_key(int key);
 void wm_set_zoom(int z);                   /* the Magnifier (1 = off) */
+void wm_set_lens(int on);                  /* its view: full screen / lens */
 void wm_set_filter(int f);                 /* colour filter, saved in settings.ini */
 void wm_tick(void);
 void wm_update(void);

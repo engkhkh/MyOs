@@ -263,6 +263,24 @@ void gfx_restore(const uint32_t *s) { memcpy32(back, s, gfx_w * gfx_h); }
  *     full-screen Magnifier). The mouse still works in desktop coordinates.
  *   - colour filters: greyscale, inverted colours and high contrast. */
 static int zoom = 1, filter;
+/* 4.3: the Magnifier's lens view - only a LENS_W x LENS_H window around the pointer is magnified */
+#define LENS_W 480
+#define LENS_H 270
+static int lens, lx, ly, lsx, lsy;              /* lens on?, where it is on screen, the desktop part it shows */
+static void lens_at(int px, int py) {
+    lx = px - LENS_W / 2; ly = py - LENS_H / 2;
+    if (lx > gfx_w - LENS_W) lx = gfx_w - LENS_W;
+    if (ly > gfx_h - LENS_H) ly = gfx_h - LENS_H;
+    if (lx < 0) lx = 0;
+    if (ly < 0) ly = 0;
+    int sw = LENS_W / zoom, sh = LENS_H / zoom;
+    lsx = px - sw / 2; lsy = py - sh / 2;
+    if (lsx > gfx_w - sw) lsx = gfx_w - sw;
+    if (lsy > gfx_h - sh) lsy = gfx_h - sh;
+    if (lsx < 0) lsx = 0;
+    if (lsy < 0) lsy = 0;
+}
+#define LENS_EDGE 0x2563EB
 static int vx, vy;                       /* top-left of the magnified part (desktop coordinates) */
 static int cur_x = -100, cur_y = -100;
 static inline uint32_t *fb_row(int y) { return (uint32_t *)((uint8_t *)fb + y * fb_pitch); }
@@ -309,19 +327,44 @@ static inline uint32_t filt(uint32_t c) {
     return c;
 }
 /* the colour shown at screen pixel (x, y) */
-static inline uint32_t screen_at(int x, int y) { return filt(back[(vy + y / zoom) * gfx_w + vx + x / zoom]); }
+static inline uint32_t screen_at(int x, int y) {
+    if (lens) {
+        if (x < lx || x >= lx + LENS_W || y < ly || y >= ly + LENS_H) return filt(back[y * gfx_w + x]);
+        if (x < lx + 3 || x >= lx + LENS_W - 3 || y < ly + 3 || y >= ly + LENS_H - 3) return LENS_EDGE;
+        return filt(back[(lsy + (y - ly) / zoom) * gfx_w + lsx + (x - lx) / zoom]);
+    }
+    return filt(back[(vy + y / zoom) * gfx_w + vx + x / zoom]);
+}
 
 int gfx_get_zoom(void) { return zoom; }
 int gfx_get_filter(void) { return filter; }
-void gfx_set_zoom(int z) { zoom = z < 1 ? 1 : z > 8 ? 8 : z; vx = vy = 0; if (zoom > 1) view_at(cur_x, cur_y, &vx, &vy); }
+void gfx_set_zoom(int z) { zoom = z < 1 ? 1 : z > 8 ? 8 : z; vx = vy = 0; if (zoom > 1 && !lens) view_at(cur_x, cur_y, &vx, &vy); }
+void gfx_set_lens(int on) { lens = on ? 1 : 0; vx = vy = 0; if (zoom > 1 && !lens) view_at(cur_x, cur_y, &vx, &vy); }
+int gfx_get_lens(void) { return lens; }
 void gfx_set_filter(int f) { filter = f < 0 || f > 3 ? 0 : f; }
 /* where a desktop point shows on the screen (for the pointer) */
-static void to_screen(int x, int y, int *sx, int *sy) { *sx = (x - vx) * zoom + zoom / 2; *sy = (y - vy) * zoom + zoom / 2; }
+static void to_screen(int x, int y, int *sx, int *sy) {
+    if (lens) { *sx = lx + (x - lsx) * zoom + zoom / 2; *sy = ly + (y - lsy) * zoom + zoom / 2; return; }
+    *sx = (x - vx) * zoom + zoom / 2; *sy = (y - vy) * zoom + zoom / 2;
+}
 
 void gfx_present(void) {
     if (zoom == 1 && !filter) {
         if (fb_pitch == (uint32_t)gfx_w * 4) memcpy32(fb, back, gfx_w * gfx_h);
         else for (int y = 0; y < gfx_h; y++) memcpy32(fb_row(y), &back[y * gfx_w], gfx_w);
+        return;
+    }
+    if (zoom > 1 && lens) {                                    /* the lens: the plain screen, then the window on top */
+        lens_at(cur_x, cur_y);
+        for (int y = 0; y < gfx_h; y++) {
+            uint32_t *d = fb_row(y); const uint32_t *s = &back[y * gfx_w];
+            if (filter) for (int x = 0; x < gfx_w; x++) d[x] = filt(s[x]);
+            else memcpy32(d, s, gfx_w);
+        }
+        for (int y = ly; y < ly + LENS_H; y++) {
+            uint32_t *d = fb_row(y) + lx;
+            for (int x = 0; x < LENS_W; x++) d[x] = screen_at(lx + x, y);
+        }
         return;
     }
     if (zoom > 1) view_at(cur_x, cur_y, &vx, &vy);
@@ -429,7 +472,8 @@ void gfx_cursor_shape(int shape) {
 /* Move the cursor without redrawing anything else. */
 void gfx_cursor_move(int x, int y) {
     restore_under_cursor(); cur_x = x; cur_y = y;
-    if (zoom > 1) {                                            /* the view follows the pointer */
+    if (zoom > 1 && lens) gfx_present();                       /* the lens follows the pointer */
+    else if (zoom > 1) {                                       /* the view follows the pointer */
         int nx, ny; view_at(x, y, &nx, &ny);
         if (nx != vx || ny != vy) gfx_present();
     }

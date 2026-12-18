@@ -1,6 +1,6 @@
 # MyOS compared with Windows 11, macOS and Ubuntu Linux
 
-Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks, 3.6 ZIP files, 3.7 accessibility, 3.8 password ZIPs, 3.9 Explorer search, 4.0 Explorer tabs, 4.1 search inside files, 4.2 drop on tabs added). "Yes" means the feature exists and works in
+Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks, 3.6 ZIP files, 3.7 accessibility, 3.8 password ZIPs, 3.9 Explorer search, 4.0 Explorer tabs, 4.1 search inside files, 4.2 drop on tabs, 4.3 Magnifier lens added). "Yes" means the feature exists and works in
 MyOS today; "Partly" means a simpler version exists; "No" means it is missing.
 The big three are mature systems built by large teams over decades; MyOS is a
 from-scratch learning OS, so the point of this table is to show what is
@@ -24,7 +24,7 @@ there, what is simpler, and what to build next.
 | File manager | Explorer: tabs, search, previews | Finder | Files (Nautilus) | Explorer: icons/list, **tabs (4.0)**, **search with wildcards (3.9) and inside text files (4.1)**, previews, multi-select, drag and drop, Recycle Bin, right-click menus, Properties, **ZIP compress / extract (3.6), with AES-256 passwords (3.8)** |
 | Desktop icons | Yes | Yes | Extension | Yes, files in C:\Desktop, movable |
 | Dark mode / themes | Yes | Yes | Yes | **Dark mode (2.8)**, accent colours, wallpapers |
-| Accessibility | Narrator, magnifier, high contrast | VoiceOver, zoom | Orca, zoom | **Magnifier and colour filters (greyscale, inverted, high contrast) (3.7)**; no screen reader |
+| Accessibility | Narrator, magnifier, high contrast | VoiceOver, zoom | Orca, zoom | **Magnifier with full-screen and lens views (3.7, 4.3) and colour filters (greyscale, inverted, high contrast) (3.7)**; no screen reader |
 | Languages / right-to-left | Many, incl. Arabic | Many, incl. Arabic | Many, incl. Arabic | English and **Arabic (3.0)**: keyboard, joined letters, right to left, Arabic file names; no other scripts yet |
 | Fonts | Scalable (TrueType), many | Scalable | Scalable | One bitmap font (8x16), 2x/6x scaled |
 | Graphics | GPU drivers, DirectX | Metal | Mesa / Vulkan | Framebuffer only (no GPU acceleration) |
@@ -71,7 +71,7 @@ built into MyOS 2.7:
 ## What is still missing (the next steps, roughly in order)
 
 - A scalable (vector) font, other scripts (Hebrew, Chinese...) and full Unicode bidi rules
-- Accessibility: a screen reader, a lens-style magnifier, keyboard-only navigation everywhere
+- Accessibility: a screen reader, keyboard-only navigation everywhere
 - HTTP/2, and revocation lookups for sites that don't staple OCSP (CRLite-style lists)
 - User accounts with file permissions (needs a file system with permissions)
 - 64-bit, several CPU cores, USB, NVMe, ACPI power management, Wi-Fi

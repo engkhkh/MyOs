@@ -108,6 +108,8 @@ static int decode(uint8_t sc) {
         if (sc == 0x20) return KEY_WIN_D;                      /* Win+D: show the desktop */
         return -1;
     }
+    if (ctrl && alt && sc == 0x21) return KEY_MAG_FULL;          /* Ctrl+Alt+F / L: Magnifier views */
+    if (ctrl && alt && sc == 0x26) return KEY_MAG_LENS;
     if (alt && sc == 0x3E) return KEY_ALTF4;                    /* Alt+F4: close the window */
     if (alt && sc == 0x0F) return KEY_ALTTAB;                   /* Alt+Tab: switch windows */
     if (alt && sc == 0x1C) return KEY_ALTENTER;                 /* Alt+Enter: Properties */

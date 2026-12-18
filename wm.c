@@ -410,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 4.2", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.3", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -450,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 4.2  -  Drop files on tabs", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.3  -  Magnifier lens", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -2801,6 +2801,7 @@ static const char *speed_names[4] = { "Slow", "Normal", "Fast", "Fastest" };
 #define SH_FILTER 50    /* 50..53 */
 #define SH_ZOOMM 60
 #define SH_ZOOMP 61
+#define SH_VIEW 62      /* 62 full screen, 63 lens */
 
 static void settings_changed(int visual) {
     settings_apply();
@@ -2830,6 +2831,9 @@ static void next_picture(void) {
 /* ---------- accessibility: the Magnifier and colour filters (drawn by gfx.c) ---------- */
 static int last_filter = 1;                                     /* what Win+Ctrl+C turns on */
 void wm_set_zoom(int z) { gfx_set_zoom(z); dirty = 1; }
+void wm_set_lens(int on) {                                      /* choosing a view turns the Magnifier on */
+    gfx_set_lens(on); if (gfx_get_zoom() < 2) gfx_set_zoom(2); dirty = 1;
+}
 void wm_set_filter(int f) {
     if (f) last_filter = f;
     cfg.filter = f; gfx_set_filter(f); settings_save(); dirty = 1;
@@ -2855,6 +2859,7 @@ static int settings_hit(int lx, int ly) {
     for (int i = 0; i < 4; i++) if (inside(lx, ly, 16 + i * 120, 466, 112, 24)) return SH_FILTER + i;
     if (inside(lx, ly, 16, 504, 32, 24)) return SH_ZOOMM;
     if (inside(lx, ly, 128, 504, 32, 24)) return SH_ZOOMP;
+    for (int i = 0; i < 2; i++) if (inside(lx, ly, 176 + i * 104, 504, 96, 24)) return SH_VIEW + i;
     return -1;
 }
 
@@ -2877,6 +2882,7 @@ static void settings_click(int lx, int ly) {
     else if (h >= SH_FILTER && h < SH_FILTER + 4) wm_set_filter(h - SH_FILTER);
     else if (h == SH_ZOOMM) wm_set_zoom(zoom_step(gfx_get_zoom(), -1));
     else if (h == SH_ZOOMP) wm_set_zoom(zoom_step(gfx_get_zoom(), 1));
+    else if (h == SH_VIEW || h == SH_VIEW + 1) wm_set_lens(h - SH_VIEW);
 }
 static const char *filter_names[4] = { "Off", "Greyscale", "Inverted", "High contrast" };
 
@@ -2968,7 +2974,9 @@ static void draw_settings(int x, int y, int w, int h) {
     if (z > 1) { p = utoa(b, z * 100); cat(p, "%"); } else cat(b, "Off");
     gfx_text(x + 88 - kstrlen_(b) * 4, y + 508, b, C_TEXT, 1);
     small_button(x + 128, y + 504, 32, "+", hv == SH_ZOOMP, 0);
-    gfx_text(x + 172, y + 508, "Magnifier (Win + Plus / Minus, Win + Esc)", C_MUTED, 0);
+    small_button(x + 176, y + 504, 96, "Full screen", hv == SH_VIEW, z > 1 && !gfx_get_lens());
+    small_button(x + 280, y + 504, 96, "Lens", hv == SH_VIEW + 1, z > 1 && gfx_get_lens());
+    gfx_text(x + 16, y + 540, "Win + Plus / Minus / Esc;  Ctrl+Alt+F full screen, Ctrl+Alt+L lens", C_MUTED, 0);
     gfx_fill(x, y + h - 30, w, 30, 0xF3F4F6);
     gfx_text(x + 16, y + h - 23, fs_mounted() ? "Changes are saved to C:\\settings.ini right away." : "No disk: changes last until restart.", C_MUTED, 0);
 }
@@ -4504,6 +4512,8 @@ void wm_key(int k) {
     if (k == KEY_ZOOM_IN) { wm_set_zoom(zoom_step(gfx_get_zoom(), 1)); return; }      /* also on the lock screen */
     if (k == KEY_ZOOM_OUT) { wm_set_zoom(zoom_step(gfx_get_zoom(), -1)); return; }
     if (k == KEY_ZOOM_OFF) { wm_set_zoom(1); return; }
+    if (k == KEY_MAG_FULL) { wm_set_lens(0); return; }
+    if (k == KEY_MAG_LENS) { wm_set_lens(1); return; }
     if (k == KEY_FILTER) { wm_set_filter(cfg.filter ? 0 : last_filter); return; }
     if (locked) { lock_key(k); return; }
     if (k == KEY_LOCK) { wm_lock(); return; }

@@ -89,7 +89,10 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
 - **Accessibility (3.7)**:
   - **Magnifier**: Win + Plus makes the whole screen bigger (200%, 300%, 400%, 600%, 800%),
     centred on the pointer - move the mouse to look around. Win + Minus zooms out, Win + Esc
-    turns it off. Also in Settings, or `magnify 2` / `magnify off` in the Terminal
+    turns it off. Also in Settings, or `magnify 2` / `magnify off` in the Terminal.
+    **Lens view (4.3)**: Ctrl+Alt+L (or Settings > Lens, `magnify lens`) magnifies only a
+    480 x 270 window that follows the pointer, so the rest of the screen stays in view;
+    Ctrl+Alt+F goes back to the full-screen view
   - **Colour filters**: Greyscale, Inverted and High contrast (black, white and full-strength
     colours) for the whole screen, programs included. Choose one in Settings > Accessibility;
     Win + Ctrl + C turns it on and off; `filter grey|invert|contrast|off` in the Terminal. The
@@ -397,5 +400,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 40. ✅ Tabs in File Explorer (Ctrl+T, +, Open in new tab, Ctrl+Tab, Ctrl+W)
 41. ✅ Search inside text files (File Explorer search shows the matching line)
 42. ✅ Drop files on File Explorer tabs (and hold a drag over a tab to open it)
-43. A GitHub Release with the ready-to-run zip
-44. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+43. ✅ Magnifier lens view (Ctrl+Alt+L / Ctrl+Alt+F)
+44. A GitHub Release with the ready-to-run zip
+45. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

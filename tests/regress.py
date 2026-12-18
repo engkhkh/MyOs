@@ -82,7 +82,9 @@ class VM:
         while x > 0 or y > 0:
             dx, dy = min(x, 40), min(y, 40); self.mon(f'mouse_move {dx} {dy}'); x -= dx; y -= dy
             time.sleep(0.02)                        # a busy MyOS (photo wallpaper) must not lose moves
-        time.sleep(0.25)
+        time.sleep(0.2)
+        for _ in range(2):                          # a zero move makes QEMU hand over movement it was still
+            self.mon('mouse_move 0 0'); time.sleep(0.1)   # holding (its PS/2 queue was full) before any click
     def click(self, x, y, double=False):
         self.move(x, y); self.mon('mouse_button 1'); self.mon('mouse_button 0')
         if double: self.mon('mouse_button 1'); self.mon('mouse_button 0')
@@ -296,6 +298,7 @@ def boot1():
     zip_tests(vm)
     pwzip_tests(vm)
     access_tests(vm)
+    lens_tests(vm)
     search_tests(vm)
     tabs_tests(vm)
     content_search_tests(vm)
@@ -844,6 +847,46 @@ def search_disk_checks():
     # (4.2's droptab_tests later moves hay-found.txt from Find\\Other into Find\\Deep)
     check('search', 'F2 on a search result renames it in its own folder', (mexists('/Find/Other/hay-found.txt') or mexists('/Find/Deep/hay-found.txt')) and not mexists('/Find/Other/hay.txt') and not mexists('/Find/hay-found.txt'), '')
     check('search', 'Open file location went to C:\\Find\\Deep\\Deeper (a new folder was made there)', mexists('/Find/Deep/Deeper/New folder'), '')
+
+def lens_tests(vm):
+    """v4.3: the Magnifier's lens view (Ctrl+Alt+L) and back to full screen (Ctrl+Alt+F)"""
+    focus_terminal(vm)
+    vm.cmd('clear'); vm.cmd('echo The lens magnifies only what is around the pointer')
+    px, py = 380, 120                                                # over the Terminal's text
+    vm.move(px, py); time.sleep(0.8)
+    before = np.asarray(vm.shot('176_lens_before', 'v4.3 before the lens')).astype(int)
+    vm.key('ctrl-alt-l'); time.sleep(1.5)
+    after = np.asarray(vm.shot('177_lens_on', 'v4.3 Ctrl+Alt+L: the Magnifier lens (200%) follows the pointer; the rest of the screen stays as it is')).astype(int)
+    LW, LH, z = 480, 270, 2
+    cl = lambda v, hi: max(0, min(v, hi))
+    lx, ly = cl(px - LW // 2, 1024 - LW), cl(py - LH // 2, 768 - LH)
+    sx, sy = cl(px - (LW // z) // 2, 1024 - LW // z), cl(py - (LH // z) // 2, 768 - LH // z)
+    want = before[sy:sy + LH // z, sx:sx + LW // z].repeat(z, 0).repeat(z, 1)
+    inner = (np.abs(want[3:-3, 3:-3] - after[ly + 3:ly + LH - 3, lx + 3:lx + LW - 3]).sum(-1) == 0)
+    cx, cy = lx + (px - sx) * z - lx - 3, ly + (py - sy) * z - ly - 3                    # the pointer inside the lens
+    inner[max(0, cy - 45):cy + 45, max(0, cx - 45):cx + 45] = True
+    out = (np.abs(before - after).sum(-1) == 0)
+    out[ly:ly + LH, lx:lx + LW] = True
+    out[py - 10:py + 30, px - 10:px + 30] = True
+    edge = after[ly + 100, lx + 1]
+    check('lens', 'the lens shows the area around the pointer twice as big, inside a blue frame',
+          inner.mean() > 0.97 and tuple(edge) == (0x25, 0x63, 0xEB), (round(inner.mean(), 4), tuple(edge)))
+    check('lens', 'outside the lens the screen is unchanged', out.mean() > 0.99, round(out.mean(), 4))
+    vm.move(700, 500); time.sleep(1)
+    moved = np.asarray(vm.shot('178_lens_moved', 'v4.3 the lens moves with the pointer')).astype(int)
+    nlx, nly = 700 - LW // 2, 500 - LH // 2
+    check('lens', 'the lens moved with the pointer', tuple(moved[nly + 100, nlx + 1]) == (0x25, 0x63, 0xEB) and tuple(moved[ly + 100, lx + 1]) != (0x25, 0x63, 0xEB),
+          (tuple(moved[nly + 100, nlx + 1]), tuple(moved[ly + 100, lx + 1])))
+    vm.key('ctrl-alt-f'); time.sleep(1.5)
+    full = np.asarray(vm.shot('179_lens_full', 'v4.3 Ctrl+Alt+F: back to the full-screen view')).astype(int)
+    vx, vy = 700 - 256, 500 - 192
+    want = before[vy:vy + 384, vx:vx + 512].repeat(2, 0).repeat(2, 1)
+    same = (np.abs(want - full).sum(-1) == 0)
+    same[(500 - vy) * 2 - 45:(500 - vy) * 2 + 45, (700 - vx) * 2 - 45:(700 - vx) * 2 + 45] = True
+    check('lens', 'Ctrl+Alt+F switches to the full-screen view', same.mean() > 0.97, round(same.mean(), 4))
+    vm.key('meta_l-esc'); time.sleep(1); vm.move(px, py); time.sleep(0.8)
+    off = np.asarray(vm.shot('180_lens_off', 'v4.3 Win + Esc: off')).astype(int)
+    check('lens', 'Win + Esc turns the Magnifier off', (np.abs(off - before).sum(-1) == 0).mean() > 0.97, '')
 
 def zip_disk_checks():
     import zipfile

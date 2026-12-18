@@ -303,7 +303,7 @@ static void run(const char *cmd) {
         con_print("         append <file> <text>, copy <a> <b>, ren <a> <name>,\n");
         con_print("         mkdir <name>, del <name>, disk,\n");
         con_print("         zip [-p pw] <archive.zip> <items...>, unzip [-p pw] <archive.zip> [folder]\n");
-        con_color(14); con_print("Screen:  "); con_color(7); con_print("clear, color, echo, magnify <2-8>|off, filter grey|invert|contrast|off\n");
+        con_color(14); con_print("Screen:  "); con_color(7); con_print("clear, color, echo, magnify <2-8>|lens|off, filter grey|invert|contrast|off\n");
         con_color(14); con_print("Apps:    "); con_color(7); con_print("notepad [file], explorer [dir], open <app>\n");
         con_color(14); con_print("Programs:"); con_color(7); con_print(" run <name> (or just type its name), ps, kill <pid>,\n");
         con_print("         taskmgr, settings.  Try: paint, snake, mines, hello, bounce,\n         guess, spin, crash\n");
@@ -313,7 +313,7 @@ static void run(const char *cmd) {
         con_color(14); con_print("Desktop: "); con_color(7); con_print("lock, password <new>|off, screenshot, notify <text>, theme dark|light\n");
         con_color(14); con_print("Power:   "); con_color(7); con_print("reboot, shutdown\n");
     } else if (!kstrcmp(cmd, "about") || !kstrcmp(cmd, "ver")) {
-        con_print("MyOS 4.2 - 32-bit x86. Settings, networking, sound, multitasking,\n");
+        con_print("MyOS 4.3 - 32-bit x86. Settings, networking, sound, multitasking,\n");
         con_print("FAT32 disk, graphics desktop, mouse, windows. Built from scratch.\n");
     } else if (!kstrcmp(cmd, "mem")) {
         struct mm_stats st; mm_stats(&st);
@@ -358,8 +358,10 @@ static void run(const char *cmd) {
         con_print(cfg.dark ? "Dark mode is on.\n" : "Light mode is on.\n");
     } else if (!kstrcmp(cmd, "magnify") || kstartswith(cmd, "magnify ")) {
         const char *v = cmd[7] ? cmd + 8 : "";
+        if (!kstrcmp(v, "lens")) { wm_set_lens(1); return; }
+        if (!kstrcmp(v, "full")) { wm_set_lens(0); return; }
         int z = !kstrcmp(v, "off") ? 1 : katoi(v);
-        if (z < 1 || z > 8) { con_print("magnify <2-8> | magnify off   (or Win + Plus / Minus, Win + Esc)\n"); return; }
+        if (z < 1 || z > 8) { con_print("magnify <2-8> | lens | full | off   (or Win + Plus / Minus, Win + Esc)\n"); return; }
         wm_set_zoom(z);
     } else if (!kstrcmp(cmd, "filter") || kstartswith(cmd, "filter ")) {
         const char *v = cmd[6] ? cmd + 7 : "";
@@ -544,7 +546,7 @@ void con_key(int k) {
 
 void con_init(void) {
     clear();
-    con_color(11); con_print("MyOS [Version 4.2]\n"); con_color(7);
+    con_color(11); con_print("MyOS [Version 4.3]\n"); con_color(7);
     con_print("Type 'help' for commands. Up/Down arrows recall history.\n");
     if (fs_mounted()) { con_print("Drive C: ready, "); con_num(fs_free_kb() / 1024); con_print(" MB free.\n\n"); }
     else con_print("No FAT32 disk found: file commands are unavailable.\n\n");
