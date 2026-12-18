@@ -410,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 4.1", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.2", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -450,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 4.1  -  Search inside files", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.2  -  Drop files on tabs", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -3849,6 +3849,17 @@ static int dd_target(char *label, char *dest) {
     int a = hit_window(mx, my);
     label[0] = 0;
     if (!dd_n && a >= 0) return 0;                             /* a system icon only moves on the desktop */
+    if (a == APP_EXPLORER && hover_key >= 1700 && hover_key < 1740) {   /* 4.2: onto a tab = into its folder */
+        int i = (hover_key - 1700) % 20, ctrl = kbd_ctrl_down();
+        const char *tp = i == ex_tab ? ex_path : ex_tabs[i].path;
+        int srch = i == ex_tab ? ex_searching : ex_tabs[i].searching;
+        if (i >= ex_ntabs || srch || same_ci(tp, BIN)) return 0;     /* not a search or the Recycle Bin */
+        kcpy(dest, tp, FS_PATH_MAX);
+        for (int k = 0; k < dd_n; k++) if (!kstrcmp(dest, dd_paths[k])) return 0;
+        if (dd_all_in(dest)) return 0;                                /* already there */
+        char *q = cat(label, ctrl ? "Copy to " : "Move to "); kcpy(q, dest[1] ? base_name(dest) : "C:", 24);
+        return 1;
+    }
     if (a == APP_EXPLORER && !ex_in_bin) {
         int j = hover_key - 1200;
         int ctrl = kbd_ctrl_down();
@@ -4580,6 +4591,12 @@ void wm_tick(void) { caret_on = !caret_on; cpu_sample(); dirty = 1; }
 
 void wm_update(void) {
     static uint32_t last_render, last_second;
+    static int dd_tab = -1; static uint32_t dd_tab_since;
+    if (dd_on && hover_key >= 1700 && hover_key < 1740) {      /* 4.2: hold a drag over a tab and it opens */
+        int i = (hover_key - 1700) % 20;
+        if (i != dd_tab) { dd_tab = i; dd_tab_since = ticks; }
+        else if (i != ex_tab && i < ex_ntabs && ticks - dd_tab_since > TIMER_HZ * 7 / 10) { ex_tab_switch(i); dirty = 1; }
+    } else dd_tab = -1;
     if (ticks - last_second >= TIMER_HZ) {                     /* once a second */
         last_second = ticks;
         check_reminders();

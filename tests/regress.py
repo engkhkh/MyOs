@@ -299,6 +299,7 @@ def boot1():
     search_tests(vm)
     tabs_tests(vm)
     content_search_tests(vm)
+    droptab_tests(vm)
 
     # ---- Start menu
     vm.key('meta_l'); time.sleep(0.6); vm.shot('35_start', 'Start menu (Windows key)'); vm.key('esc'); time.sleep(0.3)
@@ -724,6 +725,43 @@ def content_search_tests(vm):
     vm.shot('171_search_names_first', 'v4.1 "notes": items named that come first, then text files that contain the word')
     vm.key('alt-f4'); time.sleep(0.5)
 
+def drag_path(vm, pts, hold=0.08):
+    """press at pts[0], move through the other points (pausing as asked), release"""
+    (x, y) = pts[0][:2]; vm.move(x, y); vm.mon('mouse_button 1')
+    for p in pts[1:]:
+        nx, ny = p[0], p[1]
+        for i in range(8): vm.mon(f'mouse_move {(nx - x) // 8} {(ny - y) // 8}'); time.sleep(hold)
+        vm.move(nx, ny); x, y = nx, ny
+        if len(p) > 2: p[2]()
+    vm.mon('mouse_button 0'); time.sleep(1.2)
+
+def droptab_tests(vm):
+    """v4.2: drop files onto a File Explorer tab; hold a drag over a tab and it opens"""
+    focus_terminal(vm)
+    vm.cmd('explorer', 1.5)
+    for _ in range(4): vm.key('backspace'); time.sleep(0.3)
+    vm.type('find', 0.3); vm.key('ret'); time.sleep(0.8); vm.type('other', 0.3); vm.key('ret'); time.sleep(0.8)   # tab 0: Find\Other
+    vm.key('ctrl-t'); time.sleep(0.8)
+    vm.type('find', 0.3); vm.key('ret'); time.sleep(0.8); vm.type('deep', 0.3); vm.key('ret'); time.sleep(0.8)  # tab 1: Find\Deep
+    vm.key('ctrl-t'); time.sleep(0.8)                                                                           # tab 2: C:
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('hay-found', 1.5); vm.key('ret'); time.sleep(0.5)
+    x, y, w = front_rect(vm); cols = max(1, (w - 2 - 12) // 120)
+    sx, sy = tile(x, y, 0, cols)
+    t1, tw = ex_tab_x(x, w, 3, 1)
+    drag_shot(vm, sx, sy, t1 + tw // 2 - 20, y + 18, '172_droptab_drop', 'v4.2 dragging a file onto the "Deep" tab: "Move to Deep"')
+    t2, _ = ex_tab_x(x, w, 3, 2)
+    vm.click(t2 + 30, y + 18); time.sleep(0.8)                         # (the held drag opened Deep) back to the third tab
+    vm.key('ctrl-f'); time.sleep(0.3); vm.key('esc'); time.sleep(0.4)
+    vm.key('ctrl-f'); time.sleep(0.3); vm.type('saffron', 1.5); vm.key('ret'); time.sleep(0.5)
+    drag_path(vm, [(sx, sy), (t1 + tw // 2 - 20, y + 18, lambda: (time.sleep(1.6), vm.shot('173_droptab_spring', 'v4.2 holding the drag over a tab opens it (Deep)'))),
+                   (x + w // 2, y + 420, lambda: (time.sleep(0.6), vm.shot('174_droptab_into', 'v4.2 ... then drop anywhere in that folder')))])
+    vm.shot('175_droptab_done', 'v4.2 recipe.txt moved into Find\\Deep')
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def droptab_disk_checks():
+    check('tabs', 'dropping a file on another tab moved it into that tab\'s folder', mexists('/Find/Deep/hay-found.txt') and not mexists('/Find/Other/hay-found.txt'), '')
+    check('tabs', 'holding a drag over a tab opened it; dropping in the window moved the file there', mexists('/Find/Deep/recipe.txt') and not mexists('/Find/Other/recipe.txt'), '')
+
 def content_search_disk_checks():
     check('search', 'a word inside a text file finds it (copied from the results: recipe.txt)', (mtype('/recipe.txt') or '') == RECIPE.replace('\r\n', '\n') or (mtype('/recipe.txt') or '') == RECIPE, repr((mtype('/recipe.txt') or '')[:30]))
 
@@ -803,7 +841,8 @@ def tabs_disk_checks():
 
 def search_disk_checks():
     check('search', 'Ctrl+C on a search result + Ctrl+V in C: copied the file', mexists('/needle-notes.txt') or mexists('/needle.txt'), '')
-    check('search', 'F2 on a search result renames it in its own folder', mexists('/Find/Other/hay-found.txt') and not mexists('/Find/Other/hay.txt') and not mexists('/Find/hay-found.txt'), '')
+    # (4.2's droptab_tests later moves hay-found.txt from Find\\Other into Find\\Deep)
+    check('search', 'F2 on a search result renames it in its own folder', (mexists('/Find/Other/hay-found.txt') or mexists('/Find/Deep/hay-found.txt')) and not mexists('/Find/Other/hay.txt') and not mexists('/Find/hay-found.txt'), '')
     check('search', 'Open file location went to C:\\Find\\Deep\\Deeper (a new folder was made there)', mexists('/Find/Deep/Deeper/New folder'), '')
 
 def zip_disk_checks():
@@ -1163,6 +1202,7 @@ def boot1_disk():
     search_disk_checks()
     tabs_disk_checks()
     content_search_disk_checks()
+    droptab_disk_checks()
     boot1_bin_checks()
 
 def boot2():

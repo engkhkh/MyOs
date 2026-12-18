@@ -61,7 +61,9 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   Windows 11. **Ctrl+T** or **+** opens a tab, right-click a folder > **Open in new tab**,
   click a tab or **Ctrl+Tab** / **Ctrl+Shift+Tab** to switch, **x** or **Ctrl+W** closes one
   (the last one closes the window). Each tab keeps its own folder, selection, scroll and
-  search; up to 8 tabs
+  search; up to 8 tabs. **Since 4.2 you can drag files onto a tab** to move them into
+  that tab's folder (hold Ctrl to copy), or hold the drag over a tab for a moment to open
+  it and drop the files anywhere in it
 - **Search in File Explorer (3.9)**: the box at the right of the address bar (or Ctrl+F)
   searches the open folder and every folder below it as you type - any part of a name, any
   case, or wildcards like `*.txt` and `photo?.png`. Results show the folder each one is in;
@@ -394,5 +396,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 39. ✅ Search in File Explorer: as-you-type, subfolders, wildcards, Open file location
 40. ✅ Tabs in File Explorer (Ctrl+T, +, Open in new tab, Ctrl+Tab, Ctrl+W)
 41. ✅ Search inside text files (File Explorer search shows the matching line)
-42. A GitHub Release with the ready-to-run zip
-43. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+42. ✅ Drop files on File Explorer tabs (and hold a drag over a tab to open it)
+43. A GitHub Release with the ready-to-run zip
+44. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

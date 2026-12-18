@@ -1,6 +1,6 @@
 # MyOS compared with Windows 11, macOS and Ubuntu Linux
 
-Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks, 3.6 ZIP files, 3.7 accessibility, 3.8 password ZIPs, 3.9 Explorer search, 4.0 Explorer tabs, 4.1 search inside files added). "Yes" means the feature exists and works in
+Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks, 3.6 ZIP files, 3.7 accessibility, 3.8 password ZIPs, 3.9 Explorer search, 4.0 Explorer tabs, 4.1 search inside files, 4.2 drop on tabs added). "Yes" means the feature exists and works in
 MyOS today; "Partly" means a simpler version exists; "No" means it is missing.
 The big three are mature systems built by large teams over decades; MyOS is a
 from-scratch learning OS, so the point of this table is to show what is
