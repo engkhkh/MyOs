@@ -96,6 +96,7 @@ void kfree(void *p);
 #define KEY_CTRL_STAB  0x121          /* Ctrl+Shift+Tab: previous tab */
 #define KEY_MAG_FULL   0x122          /* Ctrl+Alt+F: Magnifier, full-screen view */
 #define KEY_MAG_LENS   0x123          /* Ctrl+Alt+L: Magnifier, lens view */
+#define KEY_SNIP       0x124          /* Win+Shift+S: snip a part of the screen */
 #define KEY_UNI(cp)    (0x10000 | (cp))   /* a typed character beyond ASCII (Arabic) */
 #define KEY_IS_UNI(k)  ((k) & 0x10000)
 #define KEY_CP(k)      ((k) & 0xFFFF)
@@ -152,6 +153,7 @@ void gfx_text2x(int x, int y, const char *s, uint32_t c);
 void wm_notify(const char *title, const char *text, const char *path);
 void wm_lock(void);
 void wm_screenshot(void);
+void wm_snip(void);                        /* Win+Shift+S: drag a box, that part is saved as a picture */
 extern int gfx_theme;                    /* 1 = draw in dark mode colours (theme.h) */
 void gfx_text_para(int x, int y, int w, const char *s, uint32_t c, int bold);
 void gfx_cell(int x, int y, int cp, uint32_t c, int bold);   /* one character cell (ASCII or Arabic) */

@@ -97,6 +97,10 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
     colours) for the whole screen, programs included. Choose one in Settings > Accessibility;
     Win + Ctrl + C turns it on and off; `filter grey|invert|contrast|off` in the Terminal. The
     choice is saved in settings.ini
+- **Snipping tool (4.4)**: **Win+Shift+S** (or `snip` in the Terminal) freezes and dims the
+  screen; drag a box and just that part is saved to C:\Pictures\Screenshots as
+  "Snip <date> <time>.png" (the size shows while you drag). Enter takes the whole screen,
+  Esc cancels. The notification opens the picture. Print Screen still saves the whole screen
 - **Right-click menus** everywhere:
   - File Explorer, on an item: Open, Open with Notepad, Cut, Copy, Paste into folder,
     Delete, Rename, **Compress to ZIP file**, **Extract all** (on a .zip), Properties. On empty space: View, New folder, New text file, Paste,
@@ -285,7 +289,7 @@ Programs: <name> or run <name>, ps, kill <pid>
 Network: ipconfig, ping <host>, nslookup <host> (Ctrl+C stops ping), web [address]
 Sound: beep, tune, volume [0-100]   (and the music / viewer programs, e.g. `music`)
 Settings: settings (window); tz <hours> and volume <0-100> are saved too
-Screen: magnify <2-8>|off, filter grey|invert|contrast|off
+Screen: magnify <2-8>|lens|off, filter grey|invert|contrast|off, screenshot, snip
 System: about, mem, memtest, uptime, time, tz <hours>, clear, color, echo,
 beep, gfxbench, bsod / pagefault (crash the kernel on purpose), reboot, shutdown
 
@@ -401,5 +405,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 41. ✅ Search inside text files (File Explorer search shows the matching line)
 42. ✅ Drop files on File Explorer tabs (and hold a drag over a tab to open it)
 43. ✅ Magnifier lens view (Ctrl+Alt+L / Ctrl+Alt+F)
-44. A GitHub Release with the ready-to-run zip
-45. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+44. ✅ Snipping tool (Win+Shift+S)
+45. A GitHub Release with the ready-to-run zip
+46. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

@@ -410,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 4.3", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.4", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -450,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 4.3  -  Magnifier lens", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.4  -  Snipping tool", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -3482,22 +3482,80 @@ static void check_reminders(void) {
 }
 
 /* ================= screenshots ================= */
-void wm_screenshot(void) {
-    render();
+/* px (w x h) -> C:\Pictures\Screenshots\<kind> YYYY-MM-DD HHMMSS.png, then a notification that opens it */
+static void save_shot(const uint32_t *px, int w, int h, const char *kind) {
     int len = 0;
-    uint8_t *png = png_encode(gfx_backbuffer(), gfx_w, gfx_h, &len);
-    if (!png) { wm_notify("Screenshot not saved", "There was not enough memory", 0); return; }
+    uint8_t *png = png_encode(px, w, h, &len);
+    char done[32], fail[32]; char *q = cat(done, kind); cat(q, " saved"); q = cat(fail, kind); cat(q, " not saved");
+    if (!png) { wm_notify(fail, "There was not enough memory", 0); return; }
     if (fs_stat("/Pictures", 0) != 2) fs_mkdir("/Pictures");
     if (fs_stat("/Pictures/Screenshots", 0) != 2) fs_mkdir("/Pictures/Screenshots");
-    int h, m, sec, d, mo, y; rtc_time(&h, &m, &sec); rtc_date(&d, &mo, &y);
-    char name[48] = "Screenshot 2000-00-00 000000.png", path[FS_PATH_MAX];
-    utoa(name + 11, y); name[15] = '-'; two_digits(name + 16, mo); two_digits(name + 19, d);
-    two_digits(name + 22, h); two_digits(name + 24, m); two_digits(name + 26, sec);
+    int hh, m, sec, d, mo, y; rtc_time(&hh, &m, &sec); rtc_date(&d, &mo, &y);
+    char name[48], path[FS_PATH_MAX], stamp[24] = " 2000-00-00 000000.png";
+    utoa(stamp + 1, y); stamp[5] = '-'; two_digits(stamp + 6, mo); two_digits(stamp + 9, d);
+    two_digits(stamp + 12, hh); two_digits(stamp + 14, m); two_digits(stamp + 16, sec);
+    q = cat(name, kind); cat(q, stamp);
     path_resolve("/Pictures/Screenshots", name, path);
+    for (int n = 2; fs_stat(path, 0) && n < 100; n++) {            /* two in the same second: "... (2).png" */
+        char alt[48]; kcpy(alt, name, kstrlen_(name) - 3); q = cat(alt + kstrlen_(alt), " ("); q = utoa(q, n); cat(q, ").png");
+        path_resolve("/Pictures/Screenshots", alt, path);
+    }
     int ok = fs_write(path, png, len);
     kfree(png);
-    char text[72], *q = cat(text, "C:\\Pictures\\Screenshots\\"); kcpy(q, name, 72 - 24);
-    wm_notify(ok ? "Screenshot saved" : "Screenshot not saved", ok ? text : "The disk may be full", ok ? path : 0);
+    char text[72]; q = cat(text, "C:\\Pictures\\Screenshots\\"); kcpy(q, base_name(path), 72 - 24);
+    wm_notify(ok ? done : fail, ok ? text : "The disk may be full", ok ? path : 0);
+}
+void wm_screenshot(void) { render(); save_shot(gfx_backbuffer(), gfx_w, gfx_h, "Screenshot"); }
+
+/* ---------- 4.4: the snipping tool (Win+Shift+S) ----------
+   The screen freezes and dims; drag a box and just that part is saved. */
+static int locked;                                             /* (the lock screen, below) */
+static int snip_on, snip_drag, snip_x0, snip_y0, snip_x1, snip_y1;
+static uint32_t *snip_img;                                     /* the frozen screen */
+void wm_snip(void) {
+    if (locked) return;
+    start_close(); menu_on = 0; center_open = 0; toast_on = 0;
+    render();
+    if (!snip_img) snip_img = kmalloc((uint32_t)gfx_w * gfx_h * 4);
+    if (!snip_img) { wm_notify("Snip", "There was not enough memory", 0); return; }
+    const uint32_t *b = gfx_backbuffer();
+    for (int i = 0; i < gfx_w * gfx_h; i++) snip_img[i] = b[i];
+    snip_on = 1; snip_drag = 0; dirty = 1;
+}
+static void snip_rect(int *x, int *y, int *w, int *h) {
+    *x = snip_x0 < snip_x1 ? snip_x0 : snip_x1; *y = snip_y0 < snip_y1 ? snip_y0 : snip_y1;
+    *w = snip_x0 < snip_x1 ? snip_x1 - snip_x0 : snip_x0 - snip_x1; *h = snip_y0 < snip_y1 ? snip_y1 - snip_y0 : snip_y0 - snip_y1;
+}
+static void snip_take(int x, int y, int w, int h) {
+    snip_on = 0; snip_drag = 0; dirty = 1;
+    if (w < 2 || h < 2) return;
+    uint32_t *part = kmalloc((uint32_t)w * h * 4);
+    if (!part) { wm_notify("Snip not saved", "There was not enough memory", 0); return; }
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) part[j * w + i] = snip_img[(y + j) * gfx_w + x + i];
+    save_shot(part, w, h, "Snip");
+    kfree(part);
+}
+static void draw_snip(void) {
+    uint32_t *b = (uint32_t *)gfx_backbuffer();
+    int sx, sy, sw, sh; snip_rect(&sx, &sy, &sw, &sh);
+    if (!snip_drag) sw = sh = 0;
+    for (int y = 0; y < gfx_h; y++)
+        for (int x = 0; x < gfx_w; x++) {
+            uint32_t c = snip_img[y * gfx_w + x];
+            b[y * gfx_w + x] = (x >= sx && x < sx + sw && y >= sy && y < sy + sh) ? c : (c >> 1 & 0x7F7F7F);   /* the rest: dimmed */
+        }
+    if (sw && sh) {                                            /* the box and its size */
+        gfx_fill(sx - 1, sy - 1, sw + 2, 1, C_WHITE); gfx_fill(sx - 1, sy + sh, sw + 2, 1, C_WHITE);
+        gfx_fill(sx - 1, sy, 1, sh, C_WHITE); gfx_fill(sx + sw, sy, 1, sh, C_WHITE);
+        char t[24], *q = utoa(t, sw); q = cat(q, " x "); utoa(q, sh);
+        int ty = sy + sh + 6 < gfx_h - 24 ? sy + sh + 6 : sy - 24;
+        gfx_rfill(sx, ty, kstrlen_(t) * 8 + 12, 20, 4, 0x111827);
+        gfx_text(sx + 6, ty + 2, t, C_WHITE, 0);
+    }
+    const char *hint = "Drag to snip an area   |   Enter: the whole screen   |   Esc: cancel";
+    int hw = kstrlen_(hint) * 8 + 32, hx = (gfx_w - hw) / 2;
+    gfx_rfill(hx, 14, hw, 34, 8, 0x111827);
+    gfx_text(hx + 16, 23, hint, C_WHITE, 0);
 }
 
 /* ================= lock screen ================= */
@@ -3772,6 +3830,7 @@ static int dd_over_bin(void) {
 /* ---------- full redraw ---------- */
 static void render(void) {
     if (locked) { draw_lock(); gfx_present(); gfx_cursor_move(mx, my); return; }
+    if (snip_on) { draw_snip(); gfx_present(); gfx_cursor_move(mx, my); return; }
     gfx_restore(wallpaper);
     for (int i = 0; i < nicons(); i++) {
         int x, y; icon_rect(i, &x, &y);
@@ -4417,6 +4476,17 @@ void wm_mouse(int dx, int dy, int buttons) {
         mbuttons = buttons;
         return;
     }
+    if (snip_on) {                                             /* snipping: press, drag, let go */
+        if ((buttons & 1) && !(mbuttons & 1)) { snip_drag = 1; snip_x0 = snip_x1 = mx; snip_y0 = snip_y1 = my; dirty = 1; }
+        else if ((buttons & 1) && snip_drag && (dx || dy)) { snip_x1 = mx; snip_y1 = my; dirty = 1; }
+        else if (!(buttons & 1) && (mbuttons & 1) && snip_drag) {
+            snip_x1 = mx; snip_y1 = my;
+            int x, y, w, h; snip_rect(&x, &y, &w, &h);
+            if (w >= 2 && h >= 2) snip_take(x, y, w, h); else { snip_drag = 0; dirty = 1; }   /* a click: keep snipping */
+        }
+        mbuttons = buttons;
+        return;
+    }
 
     if (resizing >= 0 && (dx || dy)) resize_to_mouse();
     if (drag >= 0 && (dx || dy)) {
@@ -4517,6 +4587,12 @@ void wm_key(int k) {
     if (k == KEY_FILTER) { wm_set_filter(cfg.filter ? 0 : last_filter); return; }
     if (locked) { lock_key(k); return; }
     if (k == KEY_LOCK) { wm_lock(); return; }
+    if (snip_on) {                                             /* snipping: Enter = all of it, Esc = cancel */
+        if (k == '\n') snip_take(0, 0, gfx_w, gfx_h);
+        else if (k == KEY_ESC || k == KEY_SNIP) { snip_on = 0; snip_drag = 0; dirty = 1; }
+        return;
+    }
+    if (k == KEY_SNIP) { wm_snip(); return; }
     if (k == KEY_PRTSC) { wm_screenshot(); return; }
     if (k == KEY_LAYOUT) { dirty = 1; return; }                /* the keyboard language changed: redraw EN / Arabic */
     if (k == KEY_WIN_E) { start_close(); open_app(APP_EXPLORER); return; }

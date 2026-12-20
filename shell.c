@@ -313,7 +313,7 @@ static void run(const char *cmd) {
         con_color(14); con_print("Desktop: "); con_color(7); con_print("lock, password <new>|off, screenshot, notify <text>, theme dark|light\n");
         con_color(14); con_print("Power:   "); con_color(7); con_print("reboot, shutdown\n");
     } else if (!kstrcmp(cmd, "about") || !kstrcmp(cmd, "ver")) {
-        con_print("MyOS 4.3 - 32-bit x86. Settings, networking, sound, multitasking,\n");
+        con_print("MyOS 4.4 - 32-bit x86. Settings, networking, sound, multitasking,\n");
         con_print("FAT32 disk, graphics desktop, mouse, windows. Built from scratch.\n");
     } else if (!kstrcmp(cmd, "mem")) {
         struct mm_stats st; mm_stats(&st);
@@ -368,6 +368,8 @@ static void run(const char *cmd) {
         int f = !kstrcmp(v, "off") ? 0 : !kstrcmp(v, "grey") || !kstrcmp(v, "gray") ? 1 : !kstrcmp(v, "invert") ? 2 : !kstrcmp(v, "contrast") ? 3 : -1;
         if (f < 0) { con_print("filter grey | invert | contrast | off   (Win+Ctrl+C turns it on and off)\n"); return; }
         wm_set_filter(f);
+    } else if (!kstrcmp(cmd, "snip")) {
+        wm_snip();
     } else if (!kstrcmp(cmd, "lock")) {
         wm_lock();
     } else if (!kstrcmp(cmd, "screenshot")) {
@@ -546,7 +548,7 @@ void con_key(int k) {
 
 void con_init(void) {
     clear();
-    con_color(11); con_print("MyOS [Version 4.3]\n"); con_color(7);
+    con_color(11); con_print("MyOS [Version 4.4]\n"); con_color(7);
     con_print("Type 'help' for commands. Up/Down arrows recall history.\n");
     if (fs_mounted()) { con_print("Drive C: ready, "); con_num(fs_free_kb() / 1024); con_print(" MB free.\n\n"); }
     else con_print("No FAT32 disk found: file commands are unavailable.\n\n");

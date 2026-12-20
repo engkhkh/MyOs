@@ -299,6 +299,7 @@ def boot1():
     pwzip_tests(vm)
     access_tests(vm)
     lens_tests(vm)
+    snip_tests(vm)
     search_tests(vm)
     tabs_tests(vm)
     content_search_tests(vm)
@@ -888,6 +889,47 @@ def lens_tests(vm):
     off = np.asarray(vm.shot('180_lens_off', 'v4.3 Win + Esc: off')).astype(int)
     check('lens', 'Win + Esc turns the Magnifier off', (np.abs(off - before).sum(-1) == 0).mean() > 0.97, '')
 
+SNIP_BEFORE = None
+def snip_tests(vm):
+    """v4.4: the snipping tool - Win+Shift+S, drag a box; Esc cancels; Enter takes the whole screen"""
+    global SNIP_BEFORE
+    focus_terminal(vm)
+    vm.cmd('clear'); vm.cmd('echo Snip this part of the screen'); vm.cmd('about')
+    vm.move(1010, 300); time.sleep(0.8)
+    before = np.asarray(vm.shot('181_snip_before', 'v4.4 before snipping')).astype(int)
+    SNIP_BEFORE = before
+    vm.key('meta_l-shift-s'); time.sleep(1.2)
+    dim = np.asarray(vm.shot('182_snip_dim', 'v4.4 Win+Shift+S: the screen freezes and dims; drag a box')).astype(int)
+    p0, p1 = before[600, 900], dim[600, 900]                         # the wallpaper
+    check('snip', 'Win+Shift+S dims the screen', all(abs(int(p1[i]) - int(p0[i]) // 2) <= 1 for i in range(3)), (tuple(p0), tuple(p1)))
+    drag_path(vm, [(200, 120), (520, 360, lambda: (time.sleep(0.5), vm.shot('183_snip_box', 'v4.4 dragging: the box is bright, with its size')))])
+    time.sleep(1.5)
+    vm.shot('184_snip_saved', 'v4.4 let go: "Snip saved" in C:\\Pictures\\Screenshots')
+    vm.key('meta_l-shift-s'); time.sleep(0.8); vm.key('esc'); time.sleep(1)    # cancelled: nothing saved
+    vm.move(1010, 300); time.sleep(0.5)
+    back = np.asarray(vm.shot('185_snip_cancel', 'v4.4 Esc cancels')).astype(int)
+    check('snip', 'Esc cancels a snip (the screen is back, not dimmed)', back[400, 500].sum() > before[400, 500].sum() * 0.8, (tuple(before[400, 500]), tuple(back[400, 500])))
+    vm.key('meta_l-shift-s'); time.sleep(0.8); vm.key('ret'); time.sleep(2)   # the whole screen
+    vm.key('esc'); time.sleep(0.3)
+
+def snip_disk_checks():
+    from PIL import Image
+    r = subprocess.run(['mdir', '-b', '-i', OUT + '/part.img', '::/Pictures/Screenshots'], capture_output=True, text=True)
+    snips = sorted(l.strip() for l in r.stdout.splitlines() if os.path.basename(l.strip()).startswith('Snip'))
+    sizes = []
+    for f in snips:
+        g = mcopy_out(f[f.index('::') + 2:] if '::' in f else f)
+        sizes.append(Image.open(g).size if g else None)
+    check('snip', 'two snips saved (Esc saved nothing): one 320 x 240, one of the whole screen', sorted(map(str, sizes)) == sorted(['(320, 240)', '(1024, 768)']), (snips, sizes))
+    ok, why = False, 'missing'
+    for f, sz in zip(snips, sizes):
+        if sz == (320, 240) and SNIP_BEFORE is not None:
+            g = mcopy_out(f[f.index('::') + 2:] if '::' in f else f)
+            a = np.asarray(Image.open(g).convert('RGB')).astype(int)
+            same = (np.abs(a - SNIP_BEFORE[120:360, 200:520]).sum(-1) == 0).mean()
+            ok, why = same > 0.99, round(same, 4)
+    check('snip', 'the snip is exactly that part of the screen', ok, why)
+
 def zip_disk_checks():
     import zipfile
     check('zip', 'unzip: a deflated file came out the same', mtype('/ziptest/Pack/readme.txt') == ZIP_TEXT.decode(), repr((mtype('/ziptest/Pack/readme.txt') or '')[:40]))
@@ -1246,6 +1288,7 @@ def boot1_disk():
     tabs_disk_checks()
     content_search_disk_checks()
     droptab_disk_checks()
+    snip_disk_checks()
     boot1_bin_checks()
 
 def boot2():
