@@ -104,6 +104,7 @@ static int decode(uint8_t sc) {
         if (sc == 0x0C || sc == 0x4A) return KEY_ZOOM_OUT;     /* Win+Minus */
         if (sc == 0x01) return KEY_ZOOM_OFF;                   /* Win+Esc: Magnifier off */
         if (shift && sc == 0x1F) return KEY_SNIP;              /* Win+Shift+S: snip */
+        if (sc == 0x2F) return KEY_CLIPHIST;                   /* Win+V: clipboard history */
         if (sc == 0x26) return KEY_LOCK;                       /* Win+L: lock */
         if (sc == 0x12) return KEY_WIN_E;                      /* Win+E: File Explorer */
         if (sc == 0x20) return KEY_WIN_D;                      /* Win+D: show the desktop */

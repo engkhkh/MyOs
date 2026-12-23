@@ -300,6 +300,7 @@ def boot1():
     access_tests(vm)
     lens_tests(vm)
     snip_tests(vm)
+    cliphist_tests(vm)
     search_tests(vm)
     tabs_tests(vm)
     content_search_tests(vm)
@@ -504,9 +505,9 @@ def notes_tests(vm):
     vm.shot('89_notes_typed', 'v2.5 a new note: the text wraps, and it saves itself (status: Saved)')
     vm.key('ctrl-f'); vm.type('spider', 1)
     vm.shot('90_notes_search', 'v2.5 searching for "spider" leaves only the note that mentions it')
-    vm.key(*['backspace'] * 6); time.sleep(0.5)
-    win = window_origin(vm)
-    vm.click(win[0] + 60, win[1] + 180); time.sleep(0.5)       # the 2nd note: Book ideas
+    vm.key(*['backspace'] * 6); time.sleep(2)                    # (the list must be whole again before the click:
+    win = window_origin(vm)                                      #  0.5 s was sometimes too soon, and Delete then
+    vm.click(win[0] + 60, win[1] + 180); time.sleep(0.8)       #  removed the new note) the 2nd note: Book ideas
     vm.click(win[0] + 725, win[1] + 45); time.sleep(0.6)       # Delete
     vm.shot('91_notes_delete', 'v2.5 Delete asks first')
     vm.key('ret'); time.sleep(0.8)
@@ -912,6 +913,42 @@ def snip_tests(vm):
     vm.key('meta_l-shift-s'); time.sleep(0.8); vm.key('ret'); time.sleep(2)   # the whole screen
     vm.key('esc'); time.sleep(0.3)
 
+def cliphist_tests(vm):
+    """v4.5: clipboard history (Win+V): paste an older copy, pin one, Clear all keeps the pinned one"""
+    focus_terminal(vm)
+    vm.cmd('notepad cliptest.txt', 1.5)
+    for text in ('first clip', 'second clip', 'third clip\nwith two lines'):
+        vm.key('ctrl-a'); vm.key('delete'); vm.type(text, 0.2); vm.key('ctrl-a'); vm.key('ctrl-c'); time.sleep(0.3)
+    vm.key('ctrl-a'); vm.key('delete'); time.sleep(0.3)
+    vm.key('meta_l-v'); time.sleep(0.8)
+    vm.shot('186_cliphist', 'v4.5 Win+V: the clipboard history, newest first')
+    vm.key('down'); vm.key('down'); time.sleep(0.3); vm.key('ret'); time.sleep(0.6)     # "first clip" pasted
+    vm.type('-', 0.2)
+    vm.key('meta_l-v'); time.sleep(0.6); vm.key('down'); time.sleep(0.3)               # (first is on top now) -> the third
+    vm.shot('187_cliphist_pick', 'v4.5 choosing an older copy (it moved to the top when it was used)')
+    vm.key('ret'); time.sleep(0.6)
+    vm.key('ctrl-s'); time.sleep(1)
+    vm.key('meta_l-v'); time.sleep(0.6); vm.key('p'); time.sleep(0.4)                  # pin the newest
+    im = np.asarray(vm.shot('188_cliphist_pinned', 'v4.5 P pins an item (the blue pin)')).astype(int)
+    def panel_top(im):                       # up the panel's left edge from its bottom (its height depends on
+        y = 712                              # how many items earlier tests copied)
+        while y > 0 and tuple(im[y - 1, 632 + 4]) == (0xF3, 0xF4, 0xF6): y -= 1
+        return y
+    top = panel_top(im)
+    vm.click(632 + 380 - 52, top + 25); time.sleep(0.8)                                # Clear all
+    im = np.asarray(vm.shot('189_cliphist_cleared', 'v4.5 Clear all: only the pinned item stays')).astype(int)
+    top2 = panel_top(im)
+    check('cliphist', 'Clear all leaves only the pinned item (the panel is one row high)', abs(top2 - (716 - (52 + 58 + 8)) - 4) <= 6, (top, top2))
+    vm.key('esc'); time.sleep(0.3)
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def cliphist_disk_checks():
+    t = (mtype('/cliptest.txt') or '').replace('\r\n', '\n')
+    check('cliphist', 'Win+V pasted older copies into Notepad', t == 'first clip-third clip\nwith two lines', repr(t))
+    g = mcopy_out('/System/clips.txt')
+    b = open(g, 'rb').read() if g else b''
+    check('cliphist', 'the pinned item is kept in C:\\System\\clips.txt', b.replace(b'\r\n', b'\n') == b'third clip\nwith two lines\x1e', repr(b[:60]))
+
 def snip_disk_checks():
     from PIL import Image
     r = subprocess.run(['mdir', '-b', '-i', OUT + '/part.img', '::/Pictures/Screenshots'], capture_output=True, text=True)
@@ -1289,6 +1326,7 @@ def boot1_disk():
     content_search_disk_checks()
     droptab_disk_checks()
     snip_disk_checks()
+    cliphist_disk_checks()
     boot1_bin_checks()
 
 def boot2():

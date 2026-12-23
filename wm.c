@@ -410,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 4.4", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.5", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -450,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 4.4  -  Snipping tool", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.5  -  Clipboard history", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -520,12 +520,64 @@ static void kcpy_n(char *d, const char *s, int n) { for (int i = 0; i < n; i++) 
 
 /* ---------- the system clipboard (text), shared by Notepad, the Terminal and programs ---------- */
 static char *clip_buf; static int clip_n;
+/* 4.5: the clipboard history (Win+V) - the last HIST_MAX texts copied, newest first.
+   Pinned ones stay when the history is cleared and are kept in C:\System\clips.txt. */
+#define HIST_MAX 25
+#define HIST_TEXT 4096                         /* longer copies keep only their first 4 KB here */
+struct hist { char *t; int n, pin; };
+static struct hist hist[HIST_MAX];
+static int nhist;
+static int hist_same(const struct hist *h, const char *s, int n) {
+    if (h->n != n) return 0;
+    for (int i = 0; i < n; i++) if (h->t[i] != s[i]) return 0;
+    return 1;
+}
+static void hist_add(const char *s, int n, int pin) {
+    if (n <= 0) return;
+    if (n > HIST_TEXT) n = HIST_TEXT;
+    int at = -1;
+    for (int i = 0; i < nhist; i++) if (hist_same(&hist[i], s, n)) { at = i; break; }
+    struct hist h;
+    if (at >= 0) { h = hist[at]; for (int i = at; i > 0; i--) hist[i] = hist[i - 1]; hist[0] = h; if (pin) hist[0].pin = 1; return; }   /* again: to the top */
+    if (nhist == HIST_MAX) {                                   /* full: the oldest unpinned one goes */
+        int k = HIST_MAX - 1; while (k >= 0 && hist[k].pin) k--;
+        if (k < 0) return;
+        kfree(hist[k].t); for (int i = k; i < nhist - 1; i++) hist[i] = hist[i + 1]; nhist--;
+    }
+    h.t = kmalloc(n + 1); if (!h.t) return;
+    kcpy_n(h.t, s, n); h.t[n] = 0; h.n = n; h.pin = pin;
+    for (int i = nhist; i > 0; i--) hist[i] = hist[i - 1];
+    hist[0] = h; nhist++;
+}
+static void hist_del(int i) {
+    if (i < 0 || i >= nhist) return;
+    kfree(hist[i].t); for (int k = i; k < nhist - 1; k++) hist[k] = hist[k + 1]; nhist--;
+}
+#define CLIPS_FILE "/System/clips.txt"
+static void hist_save_pins(void) {                              /* pinned texts, separated by 0x1E */
+    if (!fs_mounted()) return;
+    int total = 0; for (int i = 0; i < nhist; i++) if (hist[i].pin) total += hist[i].n + 1;
+    char *b = kmalloc(total + 1); if (!b) return;
+    int p = 0; for (int i = nhist - 1; i >= 0; i--) if (hist[i].pin) { kcpy_n(b + p, hist[i].t, hist[i].n); p += hist[i].n; b[p++] = 0x1E; }
+    if (fs_stat("/System", 0) != 2) fs_mkdir("/System");
+    fs_write(CLIPS_FILE, b, p);
+    kfree(b);
+}
+static void hist_load_pins(void) {
+    uint32_t sz = 0;
+    if (!fs_mounted() || fs_stat(CLIPS_FILE, &sz) != 1 || !sz || sz > HIST_MAX * (HIST_TEXT + 1)) return;
+    char *b = kmalloc(sz + 1); if (!b) return;
+    int got = fs_read(CLIPS_FILE, b, sz);
+    for (int i = 0, st = 0; i < got; i++) if (b[i] == 0x1E) { hist_add(b + st, i - st, 1); st = i + 1; }
+    kfree(b);
+}
 void clip_set(const char *s, int len) {
     if (len < 0) len = 0;
     if (len > CLIP_MAX) len = CLIP_MAX;
     if (!clip_buf) clip_buf = kmalloc(CLIP_MAX + 1);
     if (!clip_buf) return;
     kcpy_n(clip_buf, s, len); clip_buf[len] = 0; clip_n = len;
+    hist_add(s, len, 0);
 }
 const char *clip_text(void) { return clip_buf ? clip_buf : ""; }
 int clip_len(void) { return clip_n; }
@@ -3437,6 +3489,125 @@ static void draw_bell(int y) {
     }
 }
 
+/* ================= the clipboard history panel (Win+V) ================= */
+#define CH_W 380
+#define CH_ROW 58
+#define CH_ROWS 7
+static int ch_open, ch_sel, ch_top;
+static int ch_h(void) { int n = nhist < CH_ROWS ? nhist : CH_ROWS; return 52 + (n ? n * CH_ROW : 70) + 8; }
+static int ch_x(void) { return gfx_w - CH_W - 12; }
+static int ch_y(void) { return gfx_h - TASKBAR_H - ch_h() - 8; }
+void wm_cliphist(void) {
+    ch_open = !ch_open; ch_sel = nhist ? 0 : -1; ch_top = 0;
+    start_close(); menu_on = 0; center_open = 0; toast_on = 0; dirty = 1;
+}
+static void ch_show(void) {                                    /* keep the chosen row in view */
+    if (ch_sel < ch_top) ch_top = ch_sel;
+    if (ch_sel >= ch_top + CH_ROWS) ch_top = ch_sel - CH_ROWS + 1;
+    if (ch_top < 0) ch_top = 0;
+}
+static void wm_key_to_window(int k);
+static void ch_paste(int i) {                                  /* put it on the clipboard and paste it where you were */
+    if (i < 0 || i >= nhist) return;
+    ch_open = 0; dirty = 1;
+    char *t = hist[i].t; int n = hist[i].n;
+    clip_set(t, n);                                            /* (moves it to the top) */
+    wm_key_to_window(KEY_CTRL('v'));
+}
+static void ch_pin(int i) { if (i >= 0 && i < nhist) { hist[i].pin = !hist[i].pin; hist_save_pins(); dirty = 1; } }
+static void ch_delete(int i) {
+    if (i < 0 || i >= nhist) return;
+    int was_pin = hist[i].pin;
+    hist_del(i);
+    if (was_pin) hist_save_pins();
+    if (ch_sel >= nhist) ch_sel = nhist - 1;
+    ch_show(); dirty = 1;
+}
+static void ch_clear(void) {                                   /* everything but the pinned ones */
+    for (int i = nhist - 1; i >= 0; i--) if (!hist[i].pin) hist_del(i);
+    ch_sel = nhist ? 0 : -1; ch_top = 0; dirty = 1;
+}
+static int ch_hit(void) {
+    int x = ch_x(), y = ch_y();
+    if (!inside(mx, my, x, y, CH_W, ch_h())) return -1;
+    if (nhist && inside(mx, my, x + CH_W - 92, y + 12, 80, 26)) return 1890;      /* Clear all */
+    for (int r = 0; r < CH_ROWS && ch_top + r < nhist; r++) {
+        int ry = y + 52 + r * CH_ROW, i = ch_top + r;
+        if (!inside(mx, my, x + 8, ry, CH_W - 16, CH_ROW - 6)) continue;
+        if (inside(mx, my, x + CH_W - 72, ry + 14, 26, 26)) return 1830 + i;        /* pin */
+        if (inside(mx, my, x + CH_W - 42, ry + 14, 26, 26)) return 1860 + i;        /* delete */
+        return 1800 + i;
+    }
+    return 1891;
+}
+static void ch_click(int h) {
+    if (h == 1890) ch_clear();
+    else if (h >= 1860 && h < 1890) ch_delete(h - 1860);
+    else if (h >= 1830 && h < 1860) ch_pin(h - 1830);
+    else if (h >= 1800 && h < 1830) ch_paste(h - 1800);
+}
+static int ch_key(int k) {
+    if (k == KEY_ESC || k == KEY_CLIPHIST) { ch_open = 0; dirty = 1; return 1; }
+    if (!nhist) return 1;
+    if (k == KEY_DOWN && ch_sel < nhist - 1) ch_sel++;
+    else if (k == KEY_UP && ch_sel > 0) ch_sel--;
+    else if (k == KEY_HOME) ch_sel = 0;
+    else if (k == KEY_END) ch_sel = nhist - 1;
+    else if (k == '\n') { ch_paste(ch_sel); return 1; }
+    else if (k == KEY_DEL) ch_delete(ch_sel);
+    else if (k == 'p' || k == 'P') ch_pin(ch_sel);
+    ch_show(); dirty = 1;
+    return 1;
+}
+static void draw_cliphist(void) {
+    int x = ch_x(), y = ch_y(), h = ch_h();
+    gfx_noclip();
+    gfx_shade(x + 6, y + 8, CH_W, h, 80);
+    gfx_rfill(x, y, CH_W, h, 10, 0xF3F4F6);
+    gfx_text(x + 16, y + 16, "Clipboard", C_TEXT, 1);
+    if (nhist) {
+        if (hover_key == 1890) gfx_rfill(x + CH_W - 92, y + 12, 80, 26, 6, 0xE5E7EB);
+        gfx_text(x + CH_W - 84, y + 16, "Clear all", C_ACCENT, 0);
+    } else {
+        gfx_text(x + 16, y + 62, "Nothing here yet.", C_TEXT, 0);
+        gfx_text(x + 16, y + 82, "Copy some text and it shows up here.", C_MUTED, 0);
+    }
+    for (int r = 0; r < CH_ROWS && ch_top + r < nhist; r++) {
+        int i = ch_top + r, ry = y + 52 + r * CH_ROW;
+        int hot = i == ch_sel || (hover_key >= 1800 && hover_key < 1890 && (hover_key - 1800) % 30 == i);
+        gfx_rfill(x + 8, ry, CH_W - 16, CH_ROW - 6, 6, hot ? 0xDBEAFE : C_WHITE);
+        if (i == ch_sel) gfx_rfill(x + 8, ry + 10, 3, CH_ROW - 26, 1, C_ACCENT);
+        /* two lines of the text: line breaks and tabs become spaces */
+        char l[2][48]; int li = 0, lc = 0, room = (CH_W - 112) / 8;
+        const char *t = hist[i].t;
+        for (int k = 0; k < hist[i].n && li < 2; ) {
+            int c = (uint8_t)t[k], len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+            if (c == '\r') { k++; continue; }
+            if (c == '\n' || c == '\t') {
+                if (c == '\n') { l[li][lc] = 0; li++; lc = 0; k++; continue; }
+                c = ' ';
+            }
+            if (utf8_count(l[li], 0, lc) >= room) { l[li][lc] = 0; li++; lc = 0; continue; }
+            if (lc + len < 47) { for (int q = 0; q < len && k + q < hist[i].n; q++) l[li][lc++] = t[k + q]; }
+            k += len;
+        }
+        if (li < 2) l[li][lc] = 0;
+        for (int z = li + 1; z < 2; z++) l[z][0] = 0;
+        gfx_text(x + 20, ry + 8, l[0], C_TEXT, 0);
+        if (li >= 1 && l[1][0]) gfx_text(x + 20, ry + 26, l[1], C_MUTED, 0);
+        int px = x + CH_W - 72, dxx = x + CH_W - 42, by = ry + 14;           /* pin, delete */
+        if (hover_key == 1830 + i) gfx_rfill(px, by, 26, 26, 5, 0xE5E7EB);
+        if (hover_key == 1860 + i) gfx_rfill(dxx, by, 26, 26, 5, 0xE5E7EB);
+        uint32_t pc = hist[i].pin ? C_ACCENT : 0x9CA3AF;
+        gfx_circle(px + 13, by + 9, 5, pc, hist[i].pin); gfx_fill(px + 12, by + 13, 2, 9, pc);   /* a pin */
+        gfx_line(dxx + 8, by + 8, dxx + 17, by + 17, 0x6B7280); gfx_line(dxx + 17, by + 8, dxx + 8, by + 17, 0x6B7280);
+    }
+    if (nhist > CH_ROWS) {                                     /* more below / above */
+        int sh = (CH_ROWS * CH_ROW) * CH_ROWS / nhist, sy = y + 52 + (CH_ROWS * CH_ROW - sh) * ch_top / (nhist - CH_ROWS);
+        gfx_rfill(x + CH_W - 6, sy, 3, sh, 1, 0x9CA3AF);
+    }
+}
+
 /* ================= calendar reminders ================= */
 /* Every minute (and whenever the disk changes): events in C:\Calendar\Events.txt today,
  * 10 minutes before and when they start. Each reminder is given once. */
@@ -3871,6 +4042,7 @@ static void render(void) {
     if (start_open) draw_start_menu();
     gfx_theme = cfg.dark;                                      /* pop-ups follow dark mode too */
     if (center_open) draw_center();
+    if (ch_open) draw_cliphist();
     else if (toast_on && nnotice) draw_toast();
     if (menu_on) draw_menu();
     gfx_theme = 0;
@@ -4264,6 +4436,7 @@ static int compute_hover(void) {
     if (locked) return -1;
     if (taskview) { int t = taskview_hover(); if (t >= 0) return t; }
     if (menu_on) { int r = menu_at(mx, my); if (r != -1) return r >= 0 ? 900 + r : 899; }
+    if (ch_open) { int h = ch_hit(); if (h >= 0) return h; }
     if (center_open) {                                         /* the notification centre */
         int x = gfx_w - CENTER_W - 8, y = center_y();
         if (inside(mx, my, x, y, CENTER_W, center_h())) {
@@ -4346,6 +4519,10 @@ static void left_click(void) {
     if (taskview && hover_key >= 700 && hover_key < 800) { taskview_click(hover_key); return; }
     if (hover_key == 106) { taskview = !taskview; tv_sel = cur_desk; start_close(); dirty = 1; return; }   /* Task View button */
     if (taskview) { taskview = 0; dirty = 1; }
+    if (ch_open) {                                             /* the clipboard history: a click outside closes it */
+        if (hover_key >= 1800 && hover_key <= 1891) { ch_click(hover_key); return; }
+        ch_open = 0; dirty = 1;
+    }
     if (hover_key == 103) { notice_open(0); return; }          /* the pop-up */
     if (center_open) {
         if (hover_key == 104) { nnotice = 0; unread = 0; dirty = 1; return; }   /* Clear all */
@@ -4454,6 +4631,7 @@ void wm_init(void) {
     note_new();
     if (fs_mounted() && fs_stat(DESK_DIR, 0) != 2) fs_mkdir(DESK_DIR);   /* the desktop's own folder */
     ex_go("/");
+    hist_load_pins();                                          /* pinned clipboard texts */
     open_app(APP_TERMINAL);
     if (cfg.password[0]) locked = 1;                           /* a password: start at the lock screen */
     dirty = 1;
@@ -4610,6 +4788,8 @@ void wm_key(int k) {
         dirty = 1; return;
     }
     if (center_open && k == KEY_ESC) { center_open = 0; dirty = 1; return; }
+    if (ch_open && ch_key(k)) return;
+    if (k == KEY_CLIPHIST) { wm_cliphist(); return; }
     if (menu_on) { menu_key(k); return; }
     if (start_open && k != KEY_START && k != KEY_F1 && start_key(k)) return;
     if (k == KEY_MENU && focused() == APP_EXPLORER && find(APP_EXPLORER)) {   /* the Menu key: menu for the selection */
@@ -4650,6 +4830,10 @@ void wm_key(int k) {
             sel_icon = i < 0 ? 0 : i >= n ? n - 1 : i; dirty = 1; return;
         }
     }
+    wm_key_to_window(k);
+}
+/* a key for the window in front (after the system keys above) */
+static void wm_key_to_window(int k) {
     caret_on = 1;
     switch (focused()) {
     case APP_TERMINAL:

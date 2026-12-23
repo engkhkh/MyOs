@@ -97,6 +97,7 @@ void kfree(void *p);
 #define KEY_MAG_FULL   0x122          /* Ctrl+Alt+F: Magnifier, full-screen view */
 #define KEY_MAG_LENS   0x123          /* Ctrl+Alt+L: Magnifier, lens view */
 #define KEY_SNIP       0x124          /* Win+Shift+S: snip a part of the screen */
+#define KEY_CLIPHIST   0x125          /* Win+V: clipboard history */
 #define KEY_UNI(cp)    (0x10000 | (cp))   /* a typed character beyond ASCII (Arabic) */
 #define KEY_IS_UNI(k)  ((k) & 0x10000)
 #define KEY_CP(k)      ((k) & 0xFFFF)
@@ -273,6 +274,7 @@ int wm_set_wallpaper(const char *path);          /* wm.c: picture file -> deskto
 void clip_set(const char *s, int len);            /* wm.c: the system clipboard (text) */
 const char *clip_text(void);
 int clip_len(void);
+void wm_cliphist(void);                    /* Win+V: the clipboard history panel */
 void shell_job_done(void);                           /* shell.c: background command finished */
 
 /* proc.c - processes and scheduler */

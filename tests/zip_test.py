@@ -10,7 +10,7 @@ L.zip_crc32.restype = ctypes.c_uint32
 results = []
 def check(name, ok, detail=''):
     results.append(ok); print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '  ' + str(detail)))
-words = open(ROOT + '/README.md', 'rb').read()
+words = open(ROOT + '/README.md', 'rb').read()[:16000]   # (under deflate's 32 KB reach, so 20 copies still repeat within it)
 samples = [b'', b'a', b'abc' * 1000, bytes(70000), os.urandom(5000), words, words * 20,
            bytes(random.choice(b'ACGT') for _ in range(100000)), open(ROOT + '/wm.c', 'rb').read()]
 bad = bad_own = bad_crc = 0; ratio = []

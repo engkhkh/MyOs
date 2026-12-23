@@ -97,6 +97,11 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
     colours) for the whole screen, programs included. Choose one in Settings > Accessibility;
     Win + Ctrl + C turns it on and off; `filter grey|invert|contrast|off` in the Terminal. The
     choice is saved in settings.ini
+- **Clipboard history (4.5)**: **Win+V** shows the last 25 texts you copied (from Notepad,
+  the Terminal or any program), newest first. Click one, or pick it with the arrows and
+  Enter, and it is pasted where you were. **P** or the pin keeps an item - pinned items stay
+  after a restart (C:\System\clips.txt) and when you press **Clear all**; Delete or the x
+  removes one
 - **Snipping tool (4.4)**: **Win+Shift+S** (or `snip` in the Terminal) freezes and dims the
   screen; drag a box and just that part is saved to C:\Pictures\Screenshots as
   "Snip <date> <time>.png" (the size shows while you drag). Enter takes the whole screen,
@@ -406,5 +411,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 42. ✅ Drop files on File Explorer tabs (and hold a drag over a tab to open it)
 43. ✅ Magnifier lens view (Ctrl+Alt+L / Ctrl+Alt+F)
 44. ✅ Snipping tool (Win+Shift+S)
-45. A GitHub Release with the ready-to-run zip
-46. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+45. ✅ Clipboard history (Win+V) with pinned items
+46. A GitHub Release with the ready-to-run zip
+47. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
