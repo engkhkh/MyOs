@@ -97,7 +97,7 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
     colours) for the whole screen, programs included. Choose one in Settings > Accessibility;
     Win + Ctrl + C turns it on and off; `filter grey|invert|contrast|off` in the Terminal. The
     choice is saved in settings.ini
-- **Clipboard history (4.5)**: **Win+V** shows the last 25 texts you copied (from Notepad,
+- **Clipboard history (4.5)**: **Win+V** shows the last 25 texts (and, since 4.6, pictures) you copied (from Notepad,
   the Terminal or any program), newest first. Click one, or pick it with the arrows and
   Enter, and it is pasted where you were. **P** or the pin keeps an item - pinned items stay
   after a restart (C:\System\clips.txt) and when you press **Clear all**; Delete or the x
@@ -106,6 +106,12 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   screen; drag a box and just that part is saved to C:\Pictures\Screenshots as
   "Snip <date> <time>.png" (the size shows while you drag). Enter takes the whole screen,
   Esc cancels. The notification opens the picture. Print Screen still saves the whole screen
+- **Pictures on the clipboard (4.6)**: a snip or a Print Screen is also copied, like on
+  Windows. **Paint**: Ctrl+V pastes it as a floating piece - drag it into place, Enter (or a
+  click outside) keeps it, Esc drops it; big pictures shrink to fit; Ctrl+C copies the whole
+  painting. **File Explorer** / the desktop: Ctrl+V saves it as "Pasted picture.png".
+  **Win+V** lists pictures too (a preview and the size); pinned pictures are kept as PNGs in
+  C:\System\Clips. Programs use syscalls 46 `clipimg_set()` and 47 `clipimg_get()`
 - **Right-click menus** everywhere:
   - File Explorer, on an item: Open, Open with Notepad, Cut, Copy, Paste into folder,
     Delete, Rename, **Compress to ZIP file**, **Extract all** (on a .zip), Properties. On empty space: View, New folder, New text file, Paste,
@@ -150,7 +156,8 @@ disk.img as an IDE hard disk (convert first: `VBoxManage convertfromraw disk.img
   closing the window ends the program
 - **Task Manager**: live CPU graph, every process with CPU % and memory, End task
 - **Paint**: left button paints, right button erases; colours, 4 brush sizes, Fill bucket,
-  New, Save / Ctrl+S -> C:\Pictures\painting.bmp (a normal BMP; reopened next time)
+  New, Save / Ctrl+S -> C:\Pictures\painting.bmp (a normal BMP; reopened next time);
+  Ctrl+V pastes a picture from the clipboard, Ctrl+C copies the painting (4.6)
 - **Music**: plays .wav files from C:\Music (8/16-bit, mono/stereo, 4-48 kHz) with a
   level meter; Space play/stop, arrows choose, +/- volume. Double-click a .wav in Explorer
 - **Photos** (3.3, Start > Photos or `photos`): every picture in C:\Pictures and its
@@ -412,5 +419,6 @@ stack, its heap grows on demand, and it can't touch the kernel or other programs
 43. ✅ Magnifier lens view (Ctrl+Alt+L / Ctrl+Alt+F)
 44. ✅ Snipping tool (Win+Shift+S)
 45. ✅ Clipboard history (Win+V) with pinned items
-46. A GitHub Release with the ready-to-run zip
-47. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches
+46. ✅ Pictures on the clipboard (snips, Paint, Explorer, Win+V)
+47. A GitHub Release with the ready-to-run zip
+48. 64-bit, USB keyboard/mouse/touchpad, AHCI/NVMe disks; ARM port for watches

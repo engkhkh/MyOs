@@ -50,6 +50,8 @@
 #define SYS_NOTIFY    43   /* notify(title, text): a pop-up notification (also kept in the notification centre) */
 #define SYS_THEME     44   /* theme(): 1 when dark mode is on */
 #define SYS_RANDOM    45   /* getrandom(buf, len): unpredictable bytes (for keys), len <= 4096 */
+#define SYS_CLIPIMGSET 46  /* clipimg_set(px, w, h): a picture (0x00RRGGBB pixels) onto the clipboard */
+#define SYS_CLIPIMGGET 47  /* clipimg_get(buf, max_pixels): (w << 16) | h of the clipboard's picture, 0 if none; copies it if it fits */
 #define SYS_CLIPGET   37   /* clipget(buf, max): copy clipboard text into buf; returns its full length */
 
 /* Folder entries returned by listdir() */

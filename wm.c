@@ -410,7 +410,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
     (void)h;
     gfx_fill(x, y, w, h, C_WHITE);
     icon(APP_SYSINFO, x + 16, y + 14, 40);
-    gfx_text(x + 70, y + 18, "MyOS 4.5", C_TEXT, 1);
+    gfx_text(x + 70, y + 18, "MyOS 4.6", C_TEXT, 1);
     gfx_text(x + 70, y + 36, "32-bit x86 desktop", C_MUTED, 0);
     char b[80], *p;
     gfx_text(x + 16, y + 70, "Processor", C_MUTED, 0);
@@ -450,7 +450,7 @@ static void draw_sysinfo(int x, int y, int w, int h) {
 static void draw_about(int x, int y, int w, int h) {
     gfx_vgradient(x, y, w, 90, C_ACCENT2, C_ACCENT);
     gfx_text2x(x + 24, y + 20, "MyOS", C_WHITE);
-    gfx_text(x + 24, y + 58, "Version 4.5  -  Clipboard history", 0xDBEAFE, 0);
+    gfx_text(x + 24, y + 58, "Version 4.6  -  Pictures on the clipboard", 0xDBEAFE, 0);
     gfx_fill(x, y + 90, w, h - 90, C_WHITE);
     gfx_text(x + 24, y + 106, "A Windows-style operating system", C_TEXT, 0);
     gfx_text(x + 24, y + 122, "written from scratch in C and assembly.", C_TEXT, 0);
@@ -518,69 +518,148 @@ static void two_lines(const char *nm, int per, char *l1, char *l2) {
 }
 static void kcpy_n(char *d, const char *s, int n) { for (int i = 0; i < n; i++) d[i] = s[i]; }
 
-/* ---------- the system clipboard (text), shared by Notepad, the Terminal and programs ---------- */
+/* ---------- the system clipboard, shared by Notepad, the Terminal and programs ----------
+   It holds one thing: some text, or (4.6) a picture - copying one clears the other. */
 static char *clip_buf; static int clip_n;
-/* 4.5: the clipboard history (Win+V) - the last HIST_MAX texts copied, newest first.
-   Pinned ones stay when the history is cleared and are kept in C:\System\clips.txt. */
+static uint32_t *clip_img; static int clip_iw, clip_ih;      /* 4.6: a picture (snips, Print Screen, Paint) */
+static uint32_t clip_seq, clip_img_seq, ex_clip_seq;          /* which came last: the picture or Explorer's Copy */
+/* 4.5: the clipboard history (Win+V) - the last HIST_MAX copies, newest first.
+   Pinned ones stay when the history is cleared and are kept in C:\System\clips.txt
+   (4.6: pinned pictures as PNG files in C:\System\Clips). */
 #define HIST_MAX 25
 #define HIST_TEXT 4096                         /* longer copies keep only their first 4 KB here */
-struct hist { char *t; int n, pin; };
+#define HIST_IMGS 6                            /* unpinned pictures kept (each up to a whole screen) */
+struct hist { char *t; int n, pin; uint32_t *img; int w, h; };
 static struct hist hist[HIST_MAX];
 static int nhist;
 static int hist_same(const struct hist *h, const char *s, int n) {
-    if (h->n != n) return 0;
+    if (h->img || h->n != n) return 0;
     for (int i = 0; i < n; i++) if (h->t[i] != s[i]) return 0;
     return 1;
 }
+static int hist_same_img(const struct hist *h, const uint32_t *px, int w, int ht) {
+    if (!h->img || h->w != w || h->h != ht) return 0;
+    for (int i = 0; i < w * ht; i++) if (h->img[i] != px[i]) return 0;
+    return 1;
+}
+static void hist_free(struct hist *h) { if (h->img) kfree(h->img); if (h->t) kfree(h->t); h->img = 0; h->t = 0; }
+static void hist_del(int i) {
+    if (i < 0 || i >= nhist) return;
+    hist_free(&hist[i]); for (int k = i; k < nhist - 1; k++) hist[k] = hist[k + 1]; nhist--;
+}
+static int hist_to_top(int at, int pin) {                     /* copied again: it moves to the top */
+    if (at < 0) return 0;
+    struct hist h = hist[at]; for (int i = at; i > 0; i--) hist[i] = hist[i - 1]; hist[0] = h;
+    if (pin) hist[0].pin = 1;
+    return 1;
+}
+static int hist_room(void) {                                  /* full: the oldest unpinned one goes */
+    if (nhist < HIST_MAX) return 1;
+    int k = HIST_MAX - 1; while (k >= 0 && hist[k].pin) k--;
+    if (k < 0) return 0;
+    hist_del(k); return 1;
+}
+static void hist_push(struct hist h) { for (int i = nhist; i > 0; i--) hist[i] = hist[i - 1]; hist[0] = h; nhist++; }
 static void hist_add(const char *s, int n, int pin) {
     if (n <= 0) return;
     if (n > HIST_TEXT) n = HIST_TEXT;
     int at = -1;
     for (int i = 0; i < nhist; i++) if (hist_same(&hist[i], s, n)) { at = i; break; }
-    struct hist h;
-    if (at >= 0) { h = hist[at]; for (int i = at; i > 0; i--) hist[i] = hist[i - 1]; hist[0] = h; if (pin) hist[0].pin = 1; return; }   /* again: to the top */
-    if (nhist == HIST_MAX) {                                   /* full: the oldest unpinned one goes */
-        int k = HIST_MAX - 1; while (k >= 0 && hist[k].pin) k--;
-        if (k < 0) return;
-        kfree(hist[k].t); for (int i = k; i < nhist - 1; i++) hist[i] = hist[i + 1]; nhist--;
-    }
+    if (hist_to_top(at, pin) || !hist_room()) return;
+    struct hist h = { 0 };
     h.t = kmalloc(n + 1); if (!h.t) return;
     kcpy_n(h.t, s, n); h.t[n] = 0; h.n = n; h.pin = pin;
-    for (int i = nhist; i > 0; i--) hist[i] = hist[i - 1];
-    hist[0] = h; nhist++;
+    hist_push(h);
 }
-static void hist_del(int i) {
-    if (i < 0 || i >= nhist) return;
-    kfree(hist[i].t); for (int k = i; k < nhist - 1; k++) hist[k] = hist[k + 1]; nhist--;
+static void hist_add_img(const uint32_t *px, int w, int ht, int pin) {
+    int at = -1;
+    for (int i = 0; i < nhist; i++) if (hist_same_img(&hist[i], px, w, ht)) { at = i; break; }
+    if (hist_to_top(at, pin)) return;
+    int pics = 0;                                              /* pictures are big: only the newest few */
+    for (int i = 0; i < nhist; i++) if (hist[i].img && !hist[i].pin) pics++;
+    for (int i = nhist - 1; i >= 0 && pics >= HIST_IMGS; i--) if (hist[i].img && !hist[i].pin) { hist_del(i); pics--; }
+    if (!hist_room()) return;
+    struct hist h = { 0 };
+    h.img = kmalloc((uint32_t)w * ht * 4); if (!h.img) return;
+    for (int i = 0; i < w * ht; i++) h.img[i] = px[i];
+    h.w = w; h.h = ht; h.pin = pin;
+    hist_push(h);
 }
 #define CLIPS_FILE "/System/clips.txt"
-static void hist_save_pins(void) {                              /* pinned texts, separated by 0x1E */
+#define CLIPS_DIR  "/System/Clips"
+static void clips_pic_path(int k, char *p) { char *q = cat(p, CLIPS_DIR "/"); q = utoa(q, k); cat(q, ".png"); }
+static void hist_save_pins(void) {          /* pinned texts, each followed by 0x1E; a picture = 0x1D + its file name */
     if (!fs_mounted()) return;
-    int total = 0; for (int i = 0; i < nhist; i++) if (hist[i].pin) total += hist[i].n + 1;
+    int total = 0; for (int i = 0; i < nhist; i++) if (hist[i].pin) total += (hist[i].img ? 16 : hist[i].n) + 1;
     char *b = kmalloc(total + 1); if (!b) return;
-    int p = 0; for (int i = nhist - 1; i >= 0; i--) if (hist[i].pin) { kcpy_n(b + p, hist[i].t, hist[i].n); p += hist[i].n; b[p++] = 0x1E; }
     if (fs_stat("/System", 0) != 2) fs_mkdir("/System");
+    int p = 0, pics = 0;
+    for (int i = nhist - 1; i >= 0; i--) {
+        if (!hist[i].pin) continue;
+        if (hist[i].img) {
+            char path[40]; int len = 0;
+            uint8_t *png = png_encode(hist[i].img, hist[i].w, hist[i].h, &len);
+            if (!png) continue;
+            if (fs_stat(CLIPS_DIR, 0) != 2) fs_mkdir(CLIPS_DIR);
+            clips_pic_path(++pics, path);
+            fs_write(path, png, len); kfree(png);
+            b[p++] = 0x1D; char *q = utoa(b + p, pics); q = cat(q, ".png"); p = q - b;
+        } else { kcpy_n(b + p, hist[i].t, hist[i].n); p += hist[i].n; }
+        b[p++] = 0x1E;
+    }
+    for (int k = pics + 1; k <= HIST_MAX; k++) { char path[40]; clips_pic_path(k, path); if (fs_stat(path, 0) == 1) fs_delete(path); }
     fs_write(CLIPS_FILE, b, p);
     kfree(b);
+}
+static void hist_load_pic(const char *name, int n) {
+    char path[48]; char *q = cat(path, CLIPS_DIR "/");
+    for (int i = 0; i < n && i < 12; i++) *q++ = name[i];
+    *q = 0;
+    uint32_t sz = 0;
+    if (fs_stat(path, &sz) != 1 || !sz || sz > 16 * 1024 * 1024) return;
+    uint8_t *f = kmalloc(sz); if (!f) return;
+    struct image im;
+    if (fs_read(path, f, sz) == (int)sz && !image_decode(f, sz, &im, img_alloc, img_free)) {
+        for (int i = 0; i < im.w * im.h; i++) im.px[i] &= 0xFFFFFF;
+        hist_add_img(im.px, im.w, im.h, 1);
+        img_free(im.px);
+    }
+    kfree(f);
 }
 static void hist_load_pins(void) {
     uint32_t sz = 0;
     if (!fs_mounted() || fs_stat(CLIPS_FILE, &sz) != 1 || !sz || sz > HIST_MAX * (HIST_TEXT + 1)) return;
     char *b = kmalloc(sz + 1); if (!b) return;
     int got = fs_read(CLIPS_FILE, b, sz);
-    for (int i = 0, st = 0; i < got; i++) if (b[i] == 0x1E) { hist_add(b + st, i - st, 1); st = i + 1; }
+    for (int i = 0, st = 0; i < got; i++) if (b[i] == 0x1E) {
+        if (b[st] == 0x1D) hist_load_pic(b + st + 1, i - st - 1); else hist_add(b + st, i - st, 1);
+        st = i + 1;
+    }
     kfree(b);
 }
+static void clip_drop_img(void) { if (clip_img) kfree(clip_img); clip_img = 0; clip_iw = clip_ih = 0; }
 void clip_set(const char *s, int len) {
     if (len < 0) len = 0;
     if (len > CLIP_MAX) len = CLIP_MAX;
     if (!clip_buf) clip_buf = kmalloc(CLIP_MAX + 1);
     if (!clip_buf) return;
     kcpy_n(clip_buf, s, len); clip_buf[len] = 0; clip_n = len;
+    clip_drop_img();
     hist_add(s, len, 0);
 }
-const char *clip_text(void) { return clip_buf ? clip_buf : ""; }
-int clip_len(void) { return clip_n; }
+int clip_set_image(const uint32_t *px, int w, int h) {        /* 4.6: a picture onto the clipboard */
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || w * h > CLIP_IMG_MAX) return -1;
+    uint32_t *c = kmalloc((uint32_t)w * h * 4);
+    if (!c) return -1;
+    for (int i = 0; i < w * h; i++) c[i] = px[i] & 0xFFFFFF;
+    clip_drop_img();
+    clip_img = c; clip_iw = w; clip_ih = h; clip_n = 0; clip_img_seq = ++clip_seq;
+    hist_add_img(c, w, h, 0);
+    return 0;
+}
+const uint32_t *clip_image(int *w, int *h) { *w = clip_iw; *h = clip_ih; return clip_img; }
+const char *clip_text(void) { return clip_buf && !clip_img ? clip_buf : ""; }
+int clip_len(void) { return clip_img ? 0 : clip_n; }
 
 static void kcpy(char *d, const char *s, int max) { int k = 0; for (; s[k] && k < max - 1; k++) d[k] = s[k]; d[k] = 0; }
 static const char *base_name(const char *p) { const char *b = p; for (; *p; p++) if (*p == '/') b = p + 1; return *b ? b : "C:"; }
@@ -1852,7 +1931,7 @@ static void ex_copy(int cut) {
     if (!n) { ex_say("Select something to copy first", 0); return; }
     if (n > EX_CLIPS) n = EX_CLIPS;
     for (int j = 0; j < n; j++) ex_child(idx[j], ex_clip[j]);
-    ex_nclip = n;
+    ex_nclip = n; ex_clip_seq = ++clip_seq;
     ex_clip_cut = cut;
     ex_status[0] = 0;
     if (n == 1) ex_say(cut ? "Cut: " : "Copied: ", ex_list[idx[0]].name);
@@ -1890,7 +1969,23 @@ static int paste_one(const char *src, int moving, char *name, const char **why) 
     if (ok && moving) ok = tree_delete(src, 0);               /* move = copy, then delete the original */
     return ok;
 }
+/* 4.6: a picture on the clipboard (newer than Explorer's Copy/Cut) pastes as "Pasted picture.png" */
+static int ex_pic_newer(void) { return clip_img && (!ex_nclip || clip_img_seq > ex_clip_seq); }
+static void ex_paste_picture(void) {
+    int len = 0;
+    uint8_t *png = png_encode(clip_img, clip_iw, clip_ih, &len);
+    if (!png) { ex_say("Not enough memory to paste the picture", 0); return; }
+    char name[FS_NAME_MAX], path[FS_PATH_MAX];
+    unique_in(ex_path, "Pasted picture", ".png", name, path);
+    int ok = fs_write(path, png, len);
+    kfree(png);
+    ex_status[0] = 0;
+    if (!ok) { ex_say("Paste failed (disk full?)", 0); return; }
+    ex_say("Saved the picture as ", name);
+    ex_refresh(); ex_sel = -1; ex_unmark(); ex_add_name(name);
+}
 static void ex_paste(void) {
+    if (ex_pic_newer()) { ex_paste_picture(); return; }
     if (!ex_nclip) { ex_say("Nothing to paste - use Copy or Cut first", 0); return; }
     int moving = ex_clip_cut, done = 0, n = ex_nclip;
     static char names[EX_CLIPS][FS_NAME_MAX];
@@ -2029,7 +2124,7 @@ static const char *ex_blabel(int b) {
 static int ex_bdim(int b) {
     if (ex_in_bin) return ((b == 1 || b == 4) && ex_sel < 0) || ((b == 2 || b == 3) && !ex_n) || (b == 0 && 0);
     if (ex_searching && (b == 1 || b == 2 || b == 6)) return 1;   /* results are from many folders */
-    return (b == 6 && !ex_nclip) || ((b == 3 || b == 4 || b == 5 || b == 7) && ex_sel < 0);
+    return (b == 6 && !ex_nclip && !clip_img) || ((b == 3 || b == 4 || b == 5 || b == 7) && ex_sel < 0);
 }
 
 /* ---------- Icons view: tiles with picture previews ---------- */
@@ -3510,8 +3605,8 @@ static void wm_key_to_window(int k);
 static void ch_paste(int i) {                                  /* put it on the clipboard and paste it where you were */
     if (i < 0 || i >= nhist) return;
     ch_open = 0; dirty = 1;
-    char *t = hist[i].t; int n = hist[i].n;
-    clip_set(t, n);                                            /* (moves it to the top) */
+    if (hist[i].img) clip_set_image(hist[i].img, hist[i].w, hist[i].h);   /* (moves it to the top) */
+    else clip_set(hist[i].t, hist[i].n);
     wm_key_to_window(KEY_CTRL('v'));
 }
 static void ch_pin(int i) { if (i >= 0 && i < nhist) { hist[i].pin = !hist[i].pin; hist_save_pins(); dirty = 1; } }
@@ -3570,13 +3665,30 @@ static void draw_cliphist(void) {
         gfx_text(x + CH_W - 84, y + 16, "Clear all", C_ACCENT, 0);
     } else {
         gfx_text(x + 16, y + 62, "Nothing here yet.", C_TEXT, 0);
-        gfx_text(x + 16, y + 82, "Copy some text and it shows up here.", C_MUTED, 0);
+        gfx_text(x + 16, y + 82, "Copy some text or a picture to see it here.", C_MUTED, 0);
     }
     for (int r = 0; r < CH_ROWS && ch_top + r < nhist; r++) {
         int i = ch_top + r, ry = y + 52 + r * CH_ROW;
         int hot = i == ch_sel || (hover_key >= 1800 && hover_key < 1890 && (hover_key - 1800) % 30 == i);
         gfx_rfill(x + 8, ry, CH_W - 16, CH_ROW - 6, 6, hot ? 0xDBEAFE : C_WHITE);
         if (i == ch_sel) gfx_rfill(x + 8, ry + 10, 3, CH_ROW - 26, 1, C_ACCENT);
+        if (hist[i].img) {                                     /* 4.6: a picture - a small preview and its size */
+            int bw = 120, bh = CH_ROW - 18, iw = hist[i].w, ih = hist[i].h;
+            int tw = bw, th = ih * bw / iw; if (th > bh) { th = bh; tw = iw * bh / ih; }
+            if (tw < 1) tw = 1;
+            if (th < 1) th = 1;
+            int tx = x + 20, ty = ry + 6 + (bh - th) / 2;
+            gfx_fill(tx - 1, ty - 1, tw + 2, th + 2, 0xD1D5DB);
+            uint32_t *bb = (uint32_t *)gfx_backbuffer();
+            for (int yy = 0; yy < th; yy++) {
+                int sy = yy * ih / th, py = ty + yy;
+                if (py < 0 || py >= gfx_h) continue;
+                for (int xx = 0; xx < tw; xx++) bb[py * gfx_w + tx + xx] = hist[i].img[sy * iw + xx * iw / tw];
+            }
+            char sz[32]; char *q = utoa(sz, iw); q = cat(q, " x "); utoa(q, ih);
+            gfx_text(tx + tw + 12, ry + 8, "Picture", C_TEXT, 0);
+            gfx_text(tx + tw + 12, ry + 26, sz, C_MUTED, 0);
+        } else {
         /* two lines of the text: line breaks and tabs become spaces */
         char l[2][48]; int li = 0, lc = 0, room = (CH_W - 112) / 8;
         const char *t = hist[i].t;
@@ -3595,6 +3707,7 @@ static void draw_cliphist(void) {
         for (int z = li + 1; z < 2; z++) l[z][0] = 0;
         gfx_text(x + 20, ry + 8, l[0], C_TEXT, 0);
         if (li >= 1 && l[1][0]) gfx_text(x + 20, ry + 26, l[1], C_MUTED, 0);
+        }
         int px = x + CH_W - 72, dxx = x + CH_W - 42, by = ry + 14;           /* pin, delete */
         if (hover_key == 1830 + i) gfx_rfill(px, by, 26, 26, 5, 0xE5E7EB);
         if (hover_key == 1860 + i) gfx_rfill(dxx, by, 26, 26, 5, 0xE5E7EB);
@@ -3655,6 +3768,7 @@ static void check_reminders(void) {
 /* ================= screenshots ================= */
 /* px (w x h) -> C:\Pictures\Screenshots\<kind> YYYY-MM-DD HHMMSS.png, then a notification that opens it */
 static void save_shot(const uint32_t *px, int w, int h, const char *kind) {
+    clip_set_image(px, w, h);                                  /* 4.6: also onto the clipboard, like Windows */
     int len = 0;
     uint8_t *png = png_encode(px, w, h, &len);
     char done[32], fail[32]; char *q = cat(done, kind); cat(q, " saved"); q = cat(fail, kind); cat(q, " not saved");
@@ -4198,7 +4312,7 @@ static void desk_explore(int i) {
     open_app(APP_EXPLORER); ex_go(DESK_DIR); ex_select_name(name);
 }
 static void desk_clip(int i, int cut) {
-    desk_path(i, ex_clip[0]); ex_nclip = 1; ex_clip_cut = cut; dirty = 1;
+    desk_path(i, ex_clip[0]); ex_nclip = 1; ex_clip_cut = cut; ex_clip_seq = ++clip_seq; dirty = 1;
 }
 static void desk_delete(int i) {
     char p[FS_PATH_MAX]; desk_path(i, p);
@@ -4266,7 +4380,7 @@ static void explorer_menu_for(int item, int empty) {
         } else {
             menu_add("New folder   Ctrl+N", M_NEWFOLDER, ex_searching);
             menu_add("New text file", M_NEWFILE, ex_searching);
-            menu_add("Paste        Ctrl+V", M_PASTE, !ex_nclip || ex_searching);
+            menu_add("Paste        Ctrl+V", M_PASTE, (!ex_nclip && !clip_img) || ex_searching);
         }
         menu_add("", 0, 0);
         menu_add("Properties", M_FOLDERPROPS, 0);
@@ -4301,7 +4415,7 @@ static void desktop_menu(void) {
     sel_icon = -1;
     menu_add("New folder", M_D_NEWFOLDER, 0);
     menu_add("New text file", M_D_NEWFILE, 0);
-    menu_add("Paste        Ctrl+V", M_D_PASTE, !ex_nclip);
+    menu_add("Paste        Ctrl+V", M_D_PASTE, !ex_nclip && !clip_img);
     menu_add("", 0, 0);
     menu_add("File Explorer", M_EXPLORER, 0);
     menu_add("Terminal", M_TERMINAL, 0);

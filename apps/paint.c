@@ -3,7 +3,10 @@
  * from the toolbar, use the bucket to fill areas, and Save (or Ctrl+S) writes
  * C:\Pictures\painting.bmp - a normal BMP image that Windows can open too.
  * The picture is kept in the program's own memory (allocated with malloc) and
- * copied to the window with blit(). */
+ * copied to the window with blit().
+ * 4.6: Ctrl+V pastes the picture on the clipboard (a snip, a screenshot) as a floating
+ * piece: drag it into place, Enter or a click outside keeps it, Esc drops it.
+ * Ctrl+C copies the whole picture (or the floating piece). */
 #include "myos.h"
 
 #define W      760              /* window size */
@@ -20,7 +23,9 @@ static const uint32_t palette[14] = {
     0x16A34A, 0x06B6D4, 0x2563EB, 0x7C3AED, 0xDB2777, 0x92400E, 0xFBCFE8 };
 static const int sizes[4] = { 2, 5, 10, 20 };
 static int colour = 0, size_i = 1, fill_mode = 0;
-static char status[80] = "Left button paints, right button erases.";
+static char status[80] = "Left button paints, right button erases. Ctrl+V pastes a picture.";
+/* 4.6: a pasted picture floating over the painting until it is put down */
+static uint32_t *fimg, *comp; static int floating, fx, fy, fw, fh, fdrag, fdx, fdy;
 
 /* ---------- toolbar ---------- */
 #define SW_X(i)   (8 + (i) * 30)
@@ -68,8 +73,18 @@ static void show(int x0, int y0, int x1, int y1) {          /* copy a rectangle 
     if (x1 > PW) x1 = PW;
     if (y1 > PH) y1 = PH;
     if (x0 >= x1 || y0 >= y1) return;
-    blit(x0, TOOL_H + y0, x1 - x0, y1 - y0, pic + y0 * PW + x0, PW);
+    if (!floating || !comp) { blit(x0, TOOL_H + y0, x1 - x0, y1 - y0, pic + y0 * PW + x0, PW); return; }
+    for (int y = y0; y < y1; y++)                            /* the painting with the floating piece on top */
+        for (int x = x0; x < x1; x++) {
+            uint32_t c = pic[y * PW + x];
+            int ix = x - fx, iy = y - fy;
+            if (ix >= 0 && iy >= 0 && ix < fw && iy < fh) c = fimg[iy * fw + ix];
+            else if (ix >= -1 && iy >= -1 && ix <= fw && iy <= fh) c = ((x + y) >> 2) & 1 ? 0x2563EB : 0xFFFFFF;   /* dashed frame */
+            comp[y * PW + x] = c;
+        }
+    blit(x0, TOOL_H + y0, x1 - x0, y1 - y0, comp + y0 * PW + x0, PW);
 }
+static void show_float(void) { show(fx - 1, fy - 1, fx + fw + 1, fy + fh + 1); }
 
 static void dab(int cx, int cy, int r, uint32_t c) {        /* round brush mark */
     for (int y = -r; y <= r; y++)
@@ -162,10 +177,68 @@ static int load(void) {
 
 static void blank(void) { for (int i = 0; i < PW * PH; i++) pic[i] = 0xFFFFFF; show(0, 0, PW, PH); }
 
+/* ---------- 4.6: pictures on the clipboard ---------- */
+static void float_drop(void) {                              /* Esc: forget the pasted piece */
+    if (!floating) return;
+    floating = 0; show(fx - 1, fy - 1, fx + fw + 1, fy + fh + 1);
+    free(fimg); fimg = 0;
+}
+static void float_commit(void) {                            /* put the piece down on the painting */
+    if (!floating) return;
+    for (int y = 0; y < fh; y++)
+        for (int x = 0; x < fw; x++) {
+            int px = fx + x, py = fy + y;
+            if (px >= 0 && py >= 0 && px < PW && py < PH) pic[py * PW + px] = fimg[y * fw + x];
+        }
+    float_drop();
+    set_status("Picture placed. Ctrl+S saves.");
+}
+static void paste(void) {
+    int wh = clipimg_get(0, 0);
+    if (!wh) { set_status("There is no picture on the clipboard (Win+Shift+S snips one)."); return; }
+    int w = wh >> 16, h = wh & 0xFFFF;
+    uint32_t *src = malloc(w * h * 4);
+    if (!src || clipimg_get(src, w * h) != wh) { free(src); set_status("Not enough memory to paste."); return; }
+    float_commit();
+    int dw = w, dh = h;                                     /* bigger than the painting: shrink it to fit */
+    if (dw > PW) { dh = dh * PW / dw; dw = PW; }
+    if (dh > PH) { dw = dw * PH / dh; dh = PH; }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    if (dw == w && dh == h) fimg = src;
+    else {
+        fimg = malloc(dw * dh * 4);
+        if (!fimg) { free(src); set_status("Not enough memory to paste."); return; }
+        for (int y = 0; y < dh; y++)                        /* box average: every source pixel counts */
+            for (int x = 0; x < dw; x++) {
+                int sx0 = x * w / dw, sx1 = (x + 1) * w / dw, sy0 = y * h / dh, sy1 = (y + 1) * h / dh;
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                if (sy1 <= sy0) sy1 = sy0 + 1;
+                uint32_t r = 0, g = 0, b = 0, n = 0;
+                for (int yy = sy0; yy < sy1; yy++)
+                    for (int xx = sx0; xx < sx1; xx++) { uint32_t c = src[yy * w + xx]; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; n++; }
+                fimg[y * dw + x] = (r / n) << 16 | (g / n) << 8 | b / n;
+            }
+        free(src);
+    }
+    fw = dw; fh = dh; fx = 0; fy = 0; floating = 1; fdrag = 0;
+    show_float();
+    char m[80], *q = m; const char *a = "Pasted - drag it into place, Enter keeps it, Esc drops it.";
+    while (*a) *q++ = *a++;
+    *q = 0;
+    set_status(m);
+}
+static void copy(void) {
+    if (floating) { clipimg_set(fimg, fw, fh); set_status("Copied the pasted piece."); return; }
+    clipimg_set(pic, PW, PH);
+    set_status("Copied the picture (Win+V shows it).");
+}
+
 int main(void) {
     settitle("Paint");
     resize(W, H);
     pic = malloc(PW * PH * 4);
+    comp = malloc(PW * PH * 4);
     if (!pic) { print("Not enough memory.\n"); getkey(); return 1; }
     draw_toolbar();
     if (load()) { show(0, 0, PW, PH); set_status("Opened C:\\Pictures\\painting.bmp"); }
@@ -176,17 +249,35 @@ int main(void) {
     for (;;) {
         getevent(&e);
         if (e.type == EV_KEY) {
-            if (e.key == KEY_CTRL('s')) save();
+            if (e.key == KEY_CTRL('s')) { float_commit(); save(); }
+            else if (e.key == KEY_CTRL('v')) paste();
+            else if (e.key == KEY_CTRL('c')) copy();
+            else if (e.key == '\n' && floating) float_commit();
+            else if ((e.key == KEY_ESC || e.key == KEY_DEL) && floating) { float_drop(); set_status("Paste cancelled."); }
             else if (e.key == KEY_ESC) return 0;
             continue;
         }
         int px = e.x, py = e.y - TOOL_H;
+        if (floating) {                                     /* 4.6: move the pasted piece, or put it down */
+            if (e.type == EV_MOUSE_DOWN && (e.buttons & 1) && px >= fx && py >= fy && px < fx + fw && py < fy + fh) {
+                fdrag = 1; fdx = px - fx; fdy = py - fy; continue;
+            }
+            if (e.type == EV_MOUSE_MOVE && fdrag) {
+                int ox = fx, oy = fy;
+                fx = px - fdx; fy = py - fdy;
+                show(ox - 1, oy - 1, ox + fw + 1, oy + fh + 1); show_float();
+                continue;
+            }
+            if (e.type == EV_MOUSE_UP && fdrag) { fdrag = 0; continue; }
+            if (e.type == EV_MOUSE_DOWN) { float_commit(); if (e.y >= TOOL_H) { last_x = -1; continue; } }
+            else if (e.type == EV_MOUSE_MOVE) continue;
+        }
         if (e.type == EV_MOUSE_DOWN && e.y < TOOL_H) {          /* toolbar clicks */
             for (int i = 0; i < 14; i++) if (e.x >= SW_X(i) && e.x < SW_X(i) + 26) colour = i;
             for (int i = 0; i < 4; i++) if (e.x >= SZ_X(i) && e.x < SZ_X(i) + 30) { size_i = i; fill_mode = 0; }
             if (e.x >= FILL_X && e.x < FILL_X + 50) fill_mode = !fill_mode;
             if (e.x >= CLEAR_X && e.x < CLEAR_X + 52) { blank(); set_status("New picture."); }
-            if (e.x >= SAVE_X && e.x < SAVE_X + 58) save();
+            if (e.x >= SAVE_X && e.x < SAVE_X + 58) save();    /* (a pasted piece was put down above) */
             draw_toolbar();
             last_x = -1;
             continue;

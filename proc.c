@@ -589,6 +589,22 @@ uint32_t proc_syscall(struct regs *r) {
         ret = n;
         break;
     }
+    case SYS_CLIPIMGSET: {                                  /* 4.6: a picture onto the clipboard */
+        uint32_t px = b * c;
+        if (!b || !c || b > 4096 || c > 4096 || px > CLIP_IMG_MAX || !vmm_user_ok(t->pd, a, px * 4)) { ret = -1; break; }
+        ret = clip_set_image((const uint32_t *)a, (int)b, (int)c);
+        break;
+    }
+    case SYS_CLIPIMGGET: {
+        int w, h; const uint32_t *img = clip_image(&w, &h);
+        if (!img) { ret = 0; break; }
+        if (a && b >= (uint32_t)(w * h)) {
+            if (!vmm_user_ok(t->pd, a, (uint32_t)w * h * 4)) { ret = -1; break; }
+            for (int i = 0; i < w * h; i++) ((uint32_t *)a)[i] = img[i];
+        }
+        ret = (w << 16) | h;
+        break;
+    }
     case SYS_FONT:                                          /* lets programs draw text themselves */
         if (!vmm_user_ok(t->pd, a, 128 * 16)) { ret = -1; break; }
         for (int i = 0; i < 128 * 16; i++) ((uint8_t *)a)[i] = (b ? &font_bold[0][0] : &font_regular[0][0])[i];

@@ -1,6 +1,6 @@
 # MyOS compared with Windows 11, macOS and Ubuntu Linux
 
-Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks, 3.6 ZIP files, 3.7 accessibility, 3.8 password ZIPs, 3.9 Explorer search, 4.0 Explorer tabs, 4.1 search inside files, 4.2 drop on tabs, 4.3 Magnifier lens, 4.4 snipping tool, 4.5 clipboard history added). "Yes" means the feature exists and works in
+Written for MyOS 2.7 and kept up to date (2.8 dark mode, 2.9 virtual desktops, 3.0 Arabic, 3.1 https, 3.2 TLS 1.2, 3.3 Photos, 3.4 photo editing, 3.5 revocation checks, 3.6 ZIP files, 3.7 accessibility, 3.8 password ZIPs, 3.9 Explorer search, 4.0 Explorer tabs, 4.1 search inside files, 4.2 drop on tabs, 4.3 Magnifier lens, 4.4 snipping tool, 4.5 clipboard history, 4.6 pictures on the clipboard added). "Yes" means the feature exists and works in
 MyOS today; "Partly" means a simpler version exists; "No" means it is missing.
 The big three are mature systems built by large teams over decades; MyOS is a
 from-scratch learning OS, so the point of this table is to show what is
@@ -16,11 +16,11 @@ there, what is simpler, and what to build next.
 | File system | NTFS (journaled, permissions) | APFS (snapshots, encryption) | ext4 (journaled, permissions) | FAT32 (no journal, no permissions) |
 | Users and sign-in | Accounts, passwords, Windows Hello | Accounts, Touch ID | Accounts, sudo | **One user, optional lock-screen password (new)** |
 | Lock screen | Win+L | Ctrl+Cmd+Q | Super+L | **Win+L, start-up lock (new)** |
-| Clipboard history | Win+V (pin, clear) | (third-party apps) | GNOME extensions | **Win+V, 25 texts, pin, Clear all (4.5)** |
+| Clipboard history | Win+V (pin, clear) | (third-party apps) | GNOME extensions | **Win+V, 25 texts + pictures, pin, Clear all (4.5, 4.6)** |
 | Start / launcher search | Start search (apps, files, settings) | Spotlight | Activities search | **Start search: apps and files (new)** |
 | Notifications | Toasts + notification centre | Notification Centre | Message tray | **Pop-ups + notification centre (new)** |
 | Calendar reminders | Yes | Yes | Yes | **Yes, even with Calendar closed (new)** |
-| Screenshots | PrtScn, Snipping Tool | Cmd+Shift+3/4 | PrtScn tool | **PrtScn saves a PNG; Win+Shift+S snips an area (4.4)** |
+| Screenshots | PrtScn, Snipping Tool | Cmd+Shift+3/4 | PrtScn tool | **PrtScn saves a PNG; Win+Shift+S snips an area (4.4); both also copy the picture (4.6)** |
 | Window management | Snap layouts, virtual desktops, Task View | Spaces, Mission Control | Workspaces, overview | Move, resize, maximise, snap halves, Alt+Tab, Win+D, **virtual desktops + Task View (2.9)** |
 | File manager | Explorer: tabs, search, previews | Finder | Files (Nautilus) | Explorer: icons/list, **tabs (4.0)**, **search with wildcards (3.9) and inside text files (4.1)**, previews, multi-select, drag and drop, Recycle Bin, right-click menus, Properties, **ZIP compress / extract (3.6), with AES-256 passwords (3.8)** |
 | Desktop icons | Yes | Yes | Extension | Yes, files in C:\Desktop, movable |

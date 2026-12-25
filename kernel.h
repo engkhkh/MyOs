@@ -274,6 +274,9 @@ int wm_set_wallpaper(const char *path);          /* wm.c: picture file -> deskto
 void clip_set(const char *s, int len);            /* wm.c: the system clipboard (text) */
 const char *clip_text(void);
 int clip_len(void);
+#define CLIP_IMG_MAX (4096 * 2048)                     /* 4.6: biggest picture on the clipboard (pixels) */
+int clip_set_image(const uint32_t *px, int w, int h);   /* a picture onto the clipboard (0 = ok) */
+const uint32_t *clip_image(int *w, int *h);            /* the picture on the clipboard, or 0 */
 void wm_cliphist(void);                    /* Win+V: the clipboard history panel */
 void shell_job_done(void);                           /* shell.c: background command finished */
 

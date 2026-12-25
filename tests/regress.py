@@ -301,6 +301,7 @@ def boot1():
     lens_tests(vm)
     snip_tests(vm)
     cliphist_tests(vm)
+    picclip_tests(vm)
     search_tests(vm)
     tabs_tests(vm)
     content_search_tests(vm)
@@ -858,8 +859,11 @@ def lens_tests(vm):
     vm.move(px, py); time.sleep(0.8)
     before = np.asarray(vm.shot('176_lens_before', 'v4.3 before the lens')).astype(int)
     vm.key('ctrl-alt-l'); time.sleep(1.5)
-    after = np.asarray(vm.shot('177_lens_on', 'v4.3 Ctrl+Alt+L: the Magnifier lens (200%) follows the pointer; the rest of the screen stays as it is')).astype(int)
     LW, LH, z = 480, 270, 2
+    for attempt in range(3):                 # a screendump can catch a frame half drawn (top to bottom): take it again
+        after = np.asarray(vm.shot('177_lens_on', 'v4.3 Ctrl+Alt+L: the Magnifier lens (200%) follows the pointer; the rest of the screen stays as it is')).astype(int)
+        if tuple(after[min(767, max(0, py - LH // 2)) + 1, max(0, px - LW // 2) + 1]) == (0x25, 0x63, 0xEB): break
+        shots.pop(); time.sleep(0.7)
     cl = lambda v, hi: max(0, min(v, hi))
     lx, ly = cl(px - LW // 2, 1024 - LW), cl(py - LH // 2, 768 - LH)
     sx, sy = cl(px - (LW // z) // 2, 1024 - LW // z), cl(py - (LH // z) // 2, 768 - LH // z)
@@ -913,6 +917,71 @@ def snip_tests(vm):
     vm.key('meta_l-shift-s'); time.sleep(0.8); vm.key('ret'); time.sleep(2)   # the whole screen
     vm.key('esc'); time.sleep(0.3)
 
+def panel_top(im):
+    """the clipboard panel's top: up its left edge from its bottom (its height depends on what was copied)"""
+    y = 712
+    while y > 0 and tuple(im[y - 1, 632 + 4]) == (0xF3, 0xF4, 0xF6): y -= 1
+    return y
+
+PIC_BEFORE = None
+def picclip_tests(vm):
+    """v4.6: pictures on the clipboard - a snip pastes into Paint, Paint copies, Explorer pastes PNGs, Win+V shows pictures"""
+    global PIC_BEFORE
+    focus_terminal(vm)
+    vm.cmd('clear'); vm.cmd('echo A picture on the clipboard'); vm.cmd('ver')
+    vm.move(1010, 300); time.sleep(0.8)
+    PIC_BEFORE = np.asarray(vm.shot('190_picclip_before', 'v4.6 before: this part of the screen will be snipped')).astype(int)
+    vm.key('meta_l-shift-s'); time.sleep(1.2)
+    drag_path(vm, [(160, 100), (400, 260)])                          # a 240 x 160 snip: saved AND copied
+    time.sleep(1)
+    vm.cmd('paint', 2.5)
+    x, y, w = front_rect(vm)
+    cx, cy = x + 1, y + 30 + 44                                      # the painting's top-left corner
+    vm.key('ctrl-v'); time.sleep(1)
+    vm.shot('191_paint_pasted', 'v4.6 Paint: Ctrl+V pastes the snip as a floating piece (dashed frame)')
+    vm.drag(cx + 60, cy + 60, cx + 260, cy + 160); time.sleep(0.5)   # drag it 200 right, 100 down
+    vm.key('ret'); time.sleep(0.4); vm.key('ctrl-s'); time.sleep(1.5)
+    vm.shot('192_paint_placed', 'v4.6 dragged into place, Enter keeps it, Ctrl+S saved painting.bmp')
+    vm.key('ctrl-c'); time.sleep(0.5)                                # the whole painting onto the clipboard
+    vm.key('meta_l-v'); time.sleep(0.8)
+    im = np.asarray(vm.shot('193_cliphist_pictures', 'v4.6 Win+V: pictures show as previews with their size')).astype(int)
+    top = panel_top(im)
+    rows = round((720 - top - 60) / 58)
+    check('picclip', 'Win+V lists the painting, the snip and the pinned text', rows >= 3, (top, rows))
+    vm.key('p'); time.sleep(1.5)                                     # pin the painting (kept as a PNG)
+    vm.key('esc'); time.sleep(0.3)
+    vm.key('alt-f4'); time.sleep(0.6)
+    focus_terminal(vm)
+    vm.cmd('explorer', 1.5)
+    for _ in range(4): vm.key('backspace'); time.sleep(0.3)
+    vm.type('find', 0.3); vm.key('ret'); time.sleep(0.8)
+    vm.key('ctrl-v'); time.sleep(1.5)                                # -> "Pasted picture.png" (the painting)
+    vm.key('meta_l-v'); time.sleep(0.8); vm.key('down'); time.sleep(0.3)
+    vm.shot('194_cliphist_pick_picture', 'v4.6 choosing the older snip in Win+V')
+    vm.key('ret'); time.sleep(1.5)                                   # pasted into Explorer: "Pasted picture (2).png"
+    vm.shot('195_explorer_pasted', 'v4.6 File Explorer: Ctrl+V with a picture on the clipboard makes a PNG file')
+    vm.key('alt-f4'); time.sleep(0.5)
+
+def picclip_disk_checks():
+    from PIL import Image
+    def img(path):
+        g = mcopy_out(path)
+        return np.asarray(Image.open(g).convert('RGB')).astype(int) if g else None
+    piece = PIC_BEFORE[100:260, 160:400] if PIC_BEFORE is not None else None
+    paint = img('/Pictures/painting.bmp')
+    found = None
+    if paint is not None and piece is not None:
+        for dy in range(-6, 7):
+            for dx in range(-6, 7):
+                y0, x0 = 100 + dy, 200 + dx
+                if y0 >= 0 and x0 >= 0 and (np.abs(paint[y0:y0 + 160, x0:x0 + 240] - piece).sum(-1) == 0).mean() > 0.99: found = (x0, y0)
+    check('picclip', 'the snip pasted into Paint, dragged and saved: painting.bmp holds exactly the snipped pixels', found is not None and abs(found[0] - 200) <= 2 and abs(found[1] - 100) <= 2, found)
+    p1, p2 = img('/Find/Pasted picture.png'), img('/Find/Pasted picture (2).png')
+    check('picclip', 'Paint Ctrl+C + Explorer Ctrl+V: "Pasted picture.png" is the painting', p1 is not None and paint is not None and p1.shape == paint.shape and (p1 == paint).all(), None if p1 is None else p1.shape)
+    check('picclip', 'Win+V picked the older snip: "Pasted picture (2).png" is the snip', p2 is not None and piece is not None and p2.shape == piece.shape and (np.abs(p2 - piece).sum(-1) == 0).mean() > 0.99, None if p2 is None else p2.shape)
+    pin = img('/System/Clips/1.png')
+    check('picclip', 'the pinned picture is kept as C:\\System\\Clips\\1.png', pin is not None and paint is not None and pin.shape == paint.shape and (pin == paint).all(), None if pin is None else pin.shape)
+
 def cliphist_tests(vm):
     """v4.5: clipboard history (Win+V): paste an older copy, pin one, Clear all keeps the pinned one"""
     focus_terminal(vm)
@@ -930,10 +999,6 @@ def cliphist_tests(vm):
     vm.key('ctrl-s'); time.sleep(1)
     vm.key('meta_l-v'); time.sleep(0.6); vm.key('p'); time.sleep(0.4)                  # pin the newest
     im = np.asarray(vm.shot('188_cliphist_pinned', 'v4.5 P pins an item (the blue pin)')).astype(int)
-    def panel_top(im):                       # up the panel's left edge from its bottom (its height depends on
-        y = 712                              # how many items earlier tests copied)
-        while y > 0 and tuple(im[y - 1, 632 + 4]) == (0xF3, 0xF4, 0xF6): y -= 1
-        return y
     top = panel_top(im)
     vm.click(632 + 380 - 52, top + 25); time.sleep(0.8)                                # Clear all
     im = np.asarray(vm.shot('189_cliphist_cleared', 'v4.5 Clear all: only the pinned item stays')).astype(int)
@@ -947,7 +1012,7 @@ def cliphist_disk_checks():
     check('cliphist', 'Win+V pasted older copies into Notepad', t == 'first clip-third clip\nwith two lines', repr(t))
     g = mcopy_out('/System/clips.txt')
     b = open(g, 'rb').read() if g else b''
-    check('cliphist', 'the pinned item is kept in C:\\System\\clips.txt', b.replace(b'\r\n', b'\n') == b'third clip\nwith two lines\x1e', repr(b[:60]))
+    check('cliphist', 'the pinned item is kept in C:\\System\\clips.txt', b.replace(b'\r\n', b'\n') == b'third clip\nwith two lines\x1e\x1d1.png\x1e', repr(b[:60]))
 
 def snip_disk_checks():
     from PIL import Image
@@ -957,7 +1022,8 @@ def snip_disk_checks():
     for f in snips:
         g = mcopy_out(f[f.index('::') + 2:] if '::' in f else f)
         sizes.append(Image.open(g).size if g else None)
-    check('snip', 'two snips saved (Esc saved nothing): one 320 x 240, one of the whole screen', sorted(map(str, sizes)) == sorted(['(320, 240)', '(1024, 768)']), (snips, sizes))
+    mine = [z for z in sizes if z != (240, 160)]                    # (240 x 160 is v4.6's picclip_tests snip)
+    check('snip', 'two snips saved (Esc saved nothing): one 320 x 240, one of the whole screen', sorted(map(str, mine)) == sorted(['(320, 240)', '(1024, 768)']), (snips, sizes))
     ok, why = False, 'missing'
     for f, sz in zip(snips, sizes):
         if sz == (320, 240) and SNIP_BEFORE is not None:
@@ -1327,6 +1393,7 @@ def boot1_disk():
     droptab_disk_checks()
     snip_disk_checks()
     cliphist_disk_checks()
+    picclip_disk_checks()
     boot1_bin_checks()
 
 def boot2():
@@ -1339,6 +1406,11 @@ def boot2():
     vm.shot('45_reboot', 'boot 2: wallpaper (Valley.jpg) and settings kept after a restart')
     vm.cmd('dir', 1); vm.cmd('type reg.txt', 1)
     vm.shot('46_reboot_files', 'boot 2: files are still there', (150, 50, 772, 450))
+    vm.key('meta_l-v'); time.sleep(1)
+    im = np.asarray(vm.shot('46b_reboot_clips', 'boot 2: Win+V - the pinned text and picture survived the restart')).astype(int)
+    top = panel_top(im)
+    check('picclip', 'after a restart Win+V holds the 2 pinned items (text + picture)', abs(top - (716 - (52 + 2 * 58 + 8)) - 4) <= 6, top)
+    vm.key('esc'); time.sleep(0.3)
     boot2_bin(vm)
     focus_terminal(vm)
     vm.cmd('bsod', 2)
